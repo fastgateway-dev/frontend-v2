@@ -6,7 +6,16 @@ import { Settings, Plus, Trash2, Pencil, ShieldCheck, AlertCircle } from 'lucide
 import { Button, Card, CardContent, CardHeader, Badge, Modal, Input, Select, Checkbox } from '@/components/ui';
 import { projectsApi } from '@/lib/api';
 import { metricsApi } from '@/lib/api/metrics';
+import { useProjectPermissions } from '@/stores/permissions';
+import { canEditProjectSettings, metricsSecretRequired } from '@/lib/utils/project-settings';
 import type { Project, ApprovalPolicy, PolicyStageTemplate } from '@/types';
+
+// The server's error message when there is one (e.g. a 400 or 403 body),
+// otherwise the fallback.
+const apiErrorMessage = (err: unknown, fallback: string): string => {
+  const error = err as { response?: { data?: { error?: string } } };
+  return error.response?.data?.error || fallback;
+};
 
 // Valid permissions for approval stages, scoped by entity type.
 // Spec: permission dropdown shows valid permissions for the selected entity type only.
@@ -61,6 +70,8 @@ const defaultStage: StageForm = {
 export default function ProjectSettingsPage() {
   const params = useParams();
   const projectId = params.projectId as string;
+  const { permissions, hasPermissions } = useProjectPermissions(projectId);
+  const canEdit = hasPermissions && canEditProjectSettings(permissions);
 
   // Project state
   const [project, setProject] = useState<Project | null>(null);
@@ -104,10 +115,18 @@ export default function ProjectSettingsPage() {
   const [formAction, setFormAction] = useState<string>('');
   const [formStages, setFormStages] = useState<StageForm[]>([{ ...defaultStage }]);
 
+  // Only owners and project admins load the settings; for anyone else the
+  // policy endpoints answer 403, so nothing is fetched.
   useEffect(() => {
+    if (!canEdit) return;
     loadProject();
     loadPolicies();
-  }, [projectId]);
+  }, [projectId, canEdit]);
+
+  // The metrics URL as last saved; a different URL in the form means the
+  // stored token or password cannot be reused.
+  const savedMetricsUrl = project?.metricsEndpointUrl ?? '';
+  const metricsSecretNeeded = metricsSecretRequired(savedMetricsUrl, metricsEndpointUrl, metricsAuthType);
 
   const loadProject = async () => {
     try {
@@ -152,19 +171,26 @@ export default function ProjectSettingsPage() {
       setSettingsSuccess('Settings saved successfully');
       setTimeout(() => setSettingsSuccess(null), 3000);
     } catch (err: unknown) {
-      const error = err as { response?: { data?: { error?: string } } };
-      setSettingsError(error.response?.data?.error || 'Failed to save settings');
+      setSettingsError(apiErrorMessage(err, 'Failed to save settings'));
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleSaveObservability = async () => {
-    setMetricsSaving(true);
     setMetricsError(null);
     setMetricsSuccess(null);
+    if (metricsSecretNeeded === 'token' && !metricsToken) {
+      setMetricsError('The endpoint URL changed: re-enter the bearer token for the new endpoint.');
+      return;
+    }
+    if (metricsSecretNeeded === 'password' && !metricsPassword) {
+      setMetricsError('The endpoint URL changed: re-enter the basic auth password for the new endpoint.');
+      return;
+    }
+    setMetricsSaving(true);
     try {
-      await projectsApi.update(projectId, {
+      const updated = await projectsApi.update(projectId, {
         metricsEndpointUrl,
         metricsAuthType,
         metricsUsername,
@@ -173,13 +199,13 @@ export default function ProjectSettingsPage() {
         ...(metricsToken ? { metricsToken } : {}),
         ...(metricsPassword ? { metricsPassword } : {}),
       });
+      setProject(updated);
       setMetricsSuccess('Observability settings saved');
       setMetricsToken('');
       setMetricsPassword('');
       setTimeout(() => setMetricsSuccess(null), 3000);
     } catch (err: unknown) {
-      const error = err as { response?: { data?: { error?: string } } };
-      setMetricsError(error.response?.data?.error || 'Failed to save observability settings');
+      setMetricsError(apiErrorMessage(err, 'Failed to save observability settings'));
     } finally {
       setMetricsSaving(false);
     }
@@ -199,7 +225,7 @@ export default function ProjectSettingsPage() {
     } catch (err) {
       setMetricsTestResult({
         ok: false,
-        message: err instanceof Error ? err.message : 'Failed',
+        message: apiErrorMessage(err, err instanceof Error ? err.message : 'Failed'),
       });
     } finally {
       setMetricsTesting(false);
@@ -295,8 +321,7 @@ export default function ProjectSettingsPage() {
       resetPolicyForm();
       loadPolicies();
     } catch (err: unknown) {
-      const error = err as { response?: { data?: { error?: string } } };
-      setPolicyError(error.response?.data?.error || 'Failed to save policy');
+      setPolicyError(apiErrorMessage(err, 'Failed to save policy'));
     } finally {
       setIsSubmitting(false);
     }
@@ -312,14 +337,28 @@ export default function ProjectSettingsPage() {
       setDeletingPolicy(null);
       loadPolicies();
     } catch (err: unknown) {
-      const error = err as { response?: { data?: { error?: string } } };
-      setPolicyError(error.response?.data?.error || 'Failed to delete policy');
+      setPolicyError(apiErrorMessage(err, 'Failed to delete policy'));
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  if (isLoading) {
+  if (hasPermissions && !canEdit) {
+    return (
+      <div className="p-8 max-w-4xl">
+        <div className="flex items-center gap-3 mb-6">
+          <Settings className="h-6 w-6 text-gray-600" />
+          <h1 className="text-2xl font-bold text-gray-900">Project Settings</h1>
+        </div>
+        <div className="flex items-center gap-2 text-sm text-gray-700 bg-gray-100 p-4 rounded-lg">
+          <AlertCircle className="h-4 w-4 flex-shrink-0" />
+          Only the owner or a project admin can view and change project settings.
+        </div>
+      </div>
+    );
+  }
+
+  if (!hasPermissions || isLoading) {
     return (
       <div className="p-8">
         <div className="animate-pulse space-y-4">
@@ -522,9 +561,19 @@ export default function ProjectSettingsPage() {
                 type="password"
                 value={metricsToken}
                 onChange={(e) => setMetricsToken(e.target.value)}
-                placeholder="Leave blank to keep existing token"
+                placeholder={
+                  metricsSecretNeeded === 'token'
+                    ? 'Enter the token for the new endpoint'
+                    : 'Leave blank to keep existing token'
+                }
+                required={metricsSecretNeeded === 'token'}
                 className="mt-1"
               />
+              {metricsSecretNeeded === 'token' && savedMetricsUrl && (
+                <p className="mt-1 text-xs text-amber-700">
+                  The endpoint URL changed, so the saved token is not reused.
+                </p>
+              )}
             </div>
           )}
 
@@ -545,9 +594,19 @@ export default function ProjectSettingsPage() {
                   type="password"
                   value={metricsPassword}
                   onChange={(e) => setMetricsPassword(e.target.value)}
-                  placeholder="Leave blank to keep existing password"
+                  placeholder={
+                    metricsSecretNeeded === 'password'
+                      ? 'Enter the password for the new endpoint'
+                      : 'Leave blank to keep existing password'
+                  }
+                  required={metricsSecretNeeded === 'password'}
                   className="mt-1"
                 />
+                {metricsSecretNeeded === 'password' && savedMetricsUrl && (
+                  <p className="mt-1 text-xs text-amber-700">
+                    The endpoint URL changed, so the saved password is not reused.
+                  </p>
+                )}
               </div>
             </>
           )}
