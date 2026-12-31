@@ -1,6 +1,7 @@
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from 'axios';
 
-// Create axios instance with relative path — requests are proxied via Next.js rewrites
+// Requests go to the same origin; the Next.js route at app/api/v1/[...path]
+// forwards them to the backend.
 const apiClient: AxiosInstance = axios.create({
   baseURL: '/api/v1',
   headers: {
@@ -8,76 +9,121 @@ const apiClient: AxiosInstance = axios.create({
   },
 });
 
-// Token management
+// Token handling
+//
+// The access token lives only in memory: it is short-lived and gone on reload.
+// The refresh token is an HttpOnly cookie (fg_refresh, path /api/v1/auth) that
+// page scripts can't read, so an injected script can't copy it out. A page
+// load, or a 401, gets a fresh access token from POST /auth/refresh, which
+// sends that cookie.
+
 let accessToken: string | null = null;
-let refreshToken: string | null = null;
+let refreshInFlight: Promise<string | null> | null = null;
 
-export const setTokens = (access: string, refresh: string) => {
-  accessToken = access;
-  refreshToken = refresh;
-  if (typeof window !== 'undefined') {
-    localStorage.setItem('accessToken', access);
-    localStorage.setItem('refreshToken', refresh);
-  }
+// Releases before the cookie kept both tokens in localStorage. Remove them so
+// a copy doesn't linger on disk; the backend no longer accepts them anyway.
+if (typeof window !== 'undefined') {
+  window.localStorage.removeItem('accessToken');
+  window.localStorage.removeItem('refreshToken');
+}
+
+export const setAccessToken = (token: string) => {
+  accessToken = token;
 };
 
-export const getTokens = () => {
-  if (typeof window !== 'undefined' && !accessToken) {
-    accessToken = localStorage.getItem('accessToken');
-    refreshToken = localStorage.getItem('refreshToken');
-  }
-  return { accessToken, refreshToken };
-};
+export const getAccessToken = (): string | null => accessToken;
 
 export const clearTokens = () => {
   accessToken = null;
-  refreshToken = null;
-  if (typeof window !== 'undefined') {
-    localStorage.removeItem('accessToken');
-    localStorage.removeItem('refreshToken');
-  }
 };
 
-// Request interceptor to add auth header
+const REFRESH_URL = '/api/v1/auth/refresh';
+
+/**
+ * Exchanges the refresh cookie for a new access token. Concurrent callers
+ * share one request. Resolves to null when there is no valid session; never
+ * rejects.
+ */
+export const refreshAccessToken = (): Promise<string | null> => {
+  if (!refreshInFlight) {
+    refreshInFlight = axios
+      .post<{ accessToken: string }>(REFRESH_URL)
+      .then((response) => {
+        accessToken = response.data.accessToken;
+        return accessToken;
+      })
+      .catch(() => {
+        accessToken = null;
+        return null;
+      })
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+};
+
+/**
+ * fetch with the access token, for streaming calls axios can't make. Gets a
+ * token first if none is held, and retries once after a refresh on 401.
+ */
+export const authorizedFetch = async (input: string, init: RequestInit = {}): Promise<Response> => {
+  if (!accessToken) {
+    await refreshAccessToken();
+  }
+  const send = () => {
+    const headers = new Headers(init.headers);
+    if (accessToken) {
+      headers.set('Authorization', `Bearer ${accessToken}`);
+    }
+    return fetch(input, { ...init, headers });
+  };
+
+  const response = await send();
+  if (response.status !== 401) {
+    return response;
+  }
+  const fresh = await refreshAccessToken();
+  return fresh ? send() : response;
+};
+
+// Endpoints whose 401 means "wrong credentials" or "no session", not "token
+// expired": refreshing and retrying them would loop or hide the real error.
+const NO_RETRY_PATHS = ['/auth/login', '/auth/refresh'];
+
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
-    const { accessToken: token } = getTokens();
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+    if (accessToken) {
+      config.headers.Authorization = `Bearer ${accessToken}`;
     }
     return config;
   },
   (error) => Promise.reject(error)
 );
 
-// Response interceptor for token refresh
 apiClient.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
-    const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
+    const originalRequest = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
+    const url = originalRequest?.url ?? '';
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (
+      error.response?.status === 401 &&
+      originalRequest &&
+      !originalRequest._retry &&
+      !NO_RETRY_PATHS.some((path) => url.endsWith(path))
+    ) {
       originalRequest._retry = true;
 
-      const { refreshToken: refresh } = getTokens();
-      if (refresh) {
-        try {
-          const response = await axios.post('/api/v1/auth/refresh', {
-            refreshToken: refresh,
-          });
+      const fresh = await refreshAccessToken();
+      if (fresh) {
+        originalRequest.headers.Authorization = `Bearer ${fresh}`;
+        return apiClient(originalRequest);
+      }
 
-          const { accessToken: newAccess, refreshToken: newRefresh } = response.data;
-          setTokens(newAccess, newRefresh);
-
-          originalRequest.headers.Authorization = `Bearer ${newAccess}`;
-          return apiClient(originalRequest);
-        } catch (refreshError) {
-          clearTokens();
-          if (typeof window !== 'undefined') {
-            window.location.href = '/login';
-          }
-          return Promise.reject(refreshError);
-        }
+      clearTokens();
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+        window.location.href = '/login';
       }
     }
 

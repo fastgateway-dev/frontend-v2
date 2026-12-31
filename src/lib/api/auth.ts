@@ -1,10 +1,11 @@
-import apiClient, { setTokens, clearTokens } from './client';
+import apiClient, { setAccessToken, clearTokens } from './client';
 import type { LoginRequest, LoginResponse, User, ApiToken, ApiTokenCapabilities, ChangePasswordRequest } from '@/types';
 
 export const authApi = {
   login: async (data: LoginRequest): Promise<LoginResponse> => {
     const response = await apiClient.post<LoginResponse>('/auth/login', data);
-    setTokens(response.data.accessToken, response.data.refreshToken);
+    // The refresh token arrives as an HttpOnly cookie, not in this body.
+    setAccessToken(response.data.accessToken);
     return response.data;
   },
 
@@ -43,7 +44,10 @@ export const authApi = {
     return response.data;
   },
 
+  // Ends every other session of the user; this one continues with the new
+  // access token in the response (and a rotated refresh cookie).
   changePassword: async (data: ChangePasswordRequest): Promise<void> => {
-    await apiClient.put('/auth/password', data);
+    const response = await apiClient.put<{ accessToken: string }>('/auth/password', data);
+    setAccessToken(response.data.accessToken);
   },
 };

@@ -1,17 +1,11 @@
-import { getTokens } from './client';
-import apiClient from './client';
+import apiClient, { authorizedFetch } from './client';
 import type { AIStatus, AIGenerateRequest, AIStreamChunk, AIReviewRequest, AIReviewResult, AIChatRequest, AIConfig, AIConfigInput } from '@/types';
 
 const API_BASE = '/api/v1';
 
 export const aiApi = {
   getStatus: async (): Promise<AIStatus> => {
-    const { accessToken } = getTokens();
-    const response = await fetch(`${API_BASE}/ai/status`, {
-      headers: {
-        'Authorization': `Bearer ${accessToken}`,
-      },
-    });
+    const response = await authorizedFetch(`${API_BASE}/ai/status`);
     if (!response.ok) {
       throw new Error('Failed to get AI status');
     }
@@ -42,13 +36,11 @@ export const aiApi = {
     onComplete: () => void
   ): AbortController => {
     const controller = new AbortController();
-    const { accessToken } = getTokens();
 
-    fetch(`${API_BASE}/projects/${projectId}/domains/${domainId}/ai/generate`, {
+    authorizedFetch(`${API_BASE}/projects/${projectId}/domains/${domainId}/ai/generate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${accessToken}`,
       },
       body: JSON.stringify(request),
       signal: controller.signal,
@@ -103,12 +95,10 @@ export const aiApi = {
     domainId: string,
     request: AIReviewRequest
   ): Promise<AIReviewResult> => {
-    const { accessToken } = getTokens();
-    const response = await fetch(`${API_BASE}/projects/${projectId}/domains/${domainId}/ai/review`, {
+    const response = await authorizedFetch(`${API_BASE}/projects/${projectId}/domains/${domainId}/ai/review`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${accessToken}`,
       },
       body: JSON.stringify(request),
     });
@@ -123,12 +113,8 @@ export const aiApi = {
     projectId: string,
     approvalId: string
   ): Promise<AIReviewResult> => {
-    const { accessToken } = getTokens();
-    const response = await fetch(`${API_BASE}/projects/${projectId}/approvals/${approvalId}/ai-review`, {
+    const response = await authorizedFetch(`${API_BASE}/projects/${projectId}/approvals/${approvalId}/ai-review`, {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${accessToken}`,
-      },
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({ error: 'AI review failed' }));
@@ -144,13 +130,11 @@ export const aiApi = {
     onComplete: () => void
   ): AbortController => {
     const controller = new AbortController();
-    const { accessToken } = getTokens();
 
-    fetch(`${API_BASE}/ai/chat`, {
+    authorizedFetch(`${API_BASE}/ai/chat`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${accessToken}`,
       },
       body: JSON.stringify(request),
       signal: controller.signal,

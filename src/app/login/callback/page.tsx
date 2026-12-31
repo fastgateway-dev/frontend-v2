@@ -2,7 +2,7 @@
 
 import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { setTokens } from '@/lib/api/client';
+import { refreshAccessToken } from '@/lib/api/client';
 
 function CallbackContent() {
   const router = useRouter();
@@ -10,8 +10,6 @@ function CallbackContent() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const accessToken = searchParams.get('accessToken');
-    const refreshToken = searchParams.get('refreshToken');
     const errorParam = searchParams.get('error');
 
     if (errorParam) {
@@ -19,19 +17,20 @@ function CallbackContent() {
       return;
     }
 
-    if (!accessToken || !refreshToken) {
-      setError('Missing authentication tokens');
-      return;
-    }
-
-    // Store tokens and redirect
-    setTokens(accessToken, refreshToken);
-
-    // Clear tokens from URL for security
-    window.history.replaceState({}, '', '/login/callback');
-
-    // Redirect to projects
-    router.push('/projects');
+    // The SSO callback left the refresh token in an HttpOnly cookie; exchange
+    // it for an access token. No token is ever passed in this page's URL.
+    let cancelled = false;
+    refreshAccessToken().then((token) => {
+      if (cancelled) return;
+      if (!token) {
+        setError('Sign-in did not complete. Please try again.');
+        return;
+      }
+      router.push('/projects');
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [searchParams, router]);
 
   if (error) {

@@ -19,9 +19,9 @@ export interface LoginRequest {
   password: string;
 }
 
+// The refresh token is not here: the backend sets it as an HttpOnly cookie.
 export interface LoginResponse {
   accessToken: string;
-  refreshToken: string;
   expiresAt: string;
   user: User;
 }

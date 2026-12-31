@@ -118,10 +118,11 @@ export function GeneralSettingsTab() {
               <Input
                 value={jwtExpiry}
                 onChange={(e) => setJwtExpiry(e.target.value)}
-                placeholder="24h"
+                placeholder="15m"
               />
               <p className="mt-1 text-xs text-gray-500">
-                Go duration format (e.g., 1h, 24h, 720h).
+                How long an access token lasts, in Go duration format (e.g., 15m, 1h).
+                The browser renews it with the refresh token, so short is safer.
                 {settings?.effective.jwtExpiry && !jwtExpiry && (
                   <span className="ml-1 text-gray-400">
                     Default: {settings.effective.jwtExpiry}

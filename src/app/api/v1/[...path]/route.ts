@@ -14,6 +14,11 @@ async function proxyRequest(req: NextRequest) {
   const init: RequestInit = {
     method: req.method,
     headers,
+    // Hand redirects (the SSO authorize and callback steps) to the browser
+    // as they are. Following them here would fetch the identity provider's
+    // page server-side, and the browser would never get the Location or the
+    // refresh cookie set alongside it.
+    redirect: 'manual',
   };
 
   // Forward body for methods that have one
