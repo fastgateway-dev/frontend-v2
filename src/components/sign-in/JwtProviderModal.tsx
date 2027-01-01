@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { Button, Input, Modal } from '@/components/ui';
 import { PROVIDER_FIELDS, PROVIDER_LABELS, validateJwtProvider } from '@/lib/utils/jwt-provider';
 import type { JwtProvider } from '@/types';
@@ -10,6 +11,8 @@ interface JwtProviderModalProps {
   provider?: JwtProvider;
   /** The other providers in the list. No two may have the same issuer. */
   others: JwtProvider[];
+  /** Gets the focus at the end when the control that opened the dialog can't take it. */
+  fallbackFocus: RefObject<HTMLElement>;
   onClose: () => void;
   onDone: (provider: JwtProvider) => void;
 }
@@ -43,28 +46,43 @@ const HELP: Record<keyof JwtProvider, { hint: string; placeholder?: string }> = 
 const idOf = (field: keyof JwtProvider) => `jwt-provider-${field}`;
 
 /** Edits one provider of the list. Mount it to open it. It saves nothing. */
-export function JwtProviderModal({ provider, others, onClose, onDone }: JwtProviderModalProps) {
+export function JwtProviderModal({ provider, others, fallbackFocus, onClose, onDone }: JwtProviderModalProps) {
   const dialog = useRef<HTMLDivElement>(null);
   const [form, setForm] = useState(provider ?? EMPTY);
   const [errors, setErrors] = useState<Partial<Record<keyof JwtProvider, string>>>({});
 
-  // The shared Modal leaves the focus on the page behind it.
+  // The shared Modal only covers the page behind it. Here that page can't be
+  // used at all while the dialog is open, and the focus stays in the dialog.
   useEffect(() => {
+    const box = dialog.current!;
     const opener = document.activeElement as HTMLElement | null;
+    const fallback = fallbackFocus.current;
+    const behind = Array.from(document.body.children).filter(
+      (element) => !element.contains(box) && !element.hasAttribute('inert')
+    );
+    behind.forEach((element) => element.setAttribute('inert', ''));
     document.getElementById(idOf('label'))?.focus();
-    return () => opener?.focus();
-  }, []);
 
-  const keepFocus = (event: KeyboardEvent) => {
-    const controls = dialog.current?.querySelectorAll<HTMLElement>('input, button');
-    if (event.key !== 'Tab' || !controls?.length) return;
-    const first = controls[0];
-    const last = controls[controls.length - 1];
-    if (document.activeElement === (event.shiftKey ? first : last)) {
+    // On the document, because a click beside the fields can leave the focus
+    // on no element at all.
+    const keepFocus = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      const controls = Array.from(box.querySelectorAll<HTMLElement>('input, button'));
+      const at = controls.indexOf(document.activeElement as HTMLElement);
+      const next = event.shiftKey ? at - 1 : at + 1;
+      if (at >= 0 && controls[next]) return;
       event.preventDefault();
-      (event.shiftKey ? last : first).focus();
-    }
-  };
+      controls[event.shiftKey ? controls.length - 1 : 0].focus();
+    };
+    document.addEventListener('keydown', keepFocus);
+
+    return () => {
+      document.removeEventListener('keydown', keepFocus);
+      behind.forEach((element) => element.removeAttribute('inert'));
+      opener?.focus();
+      if (document.activeElement !== opener) fallback?.focus();
+    };
+  }, [fallbackFocus]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -80,9 +98,17 @@ export function JwtProviderModal({ provider, others, onClose, onDone }: JwtProvi
     onDone(trimmed);
   };
 
-  return (
+  return createPortal(
     <Modal isOpen onClose={onClose} size="lg">
-      <div ref={dialog} role="dialog" aria-modal aria-labelledby="jwt-provider-title" onKeyDown={keepFocus}>
+      {/* It can take the focus, so that a click on its text leaves the focus in it. */}
+      <div
+        ref={dialog}
+        role="dialog"
+        aria-modal
+        aria-labelledby="jwt-provider-title"
+        tabIndex={-1}
+        className="focus:outline-none"
+      >
         <h3 id="jwt-provider-title" className="text-lg font-semibold text-gray-900">
           {provider ? 'Edit provider' : 'Add provider'}
         </h3>
@@ -110,6 +136,7 @@ export function JwtProviderModal({ provider, others, onClose, onDone }: JwtProvi
           </div>
         </form>
       </div>
-    </Modal>
+    </Modal>,
+    document.body
   );
 }

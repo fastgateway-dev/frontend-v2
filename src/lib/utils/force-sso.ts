@@ -27,9 +27,11 @@ function isActive({ policy, oidcEnabled, jwtEnabled }: SignInState): boolean | u
   return policy && (oidcEnabled || jwtEnabled) ? true : undefined;
 }
 
-/** The server ignores the case of ASCII letters only. */
+/** For comparing domains and emails: the server ignores the case of ASCII letters only. */
+export const lowerAscii = (text: string) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
 const domainSet = (policy?: SignInPolicy) =>
-  Array.from(new Set(policy?.allowedDomains.map((d) => d.replace(/[A-Z]/g, (c) => c.toLowerCase()))))
+  Array.from(new Set(policy?.allowedDomains.map(lowerAscii)))
     .sort()
     .join('\n');
 

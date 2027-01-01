@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { usersApi, CreateUserInput } from '@/lib/api/users';
+import { AUTH_LABELS } from '@/lib/utils/auth-labels';
 import { User } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,9 +10,6 @@ import { Select } from '@/components/ui/select';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Modal } from '@/components/ui/modal';
-
-/** The accounts that did not start with a password. */
-const AUTH_LABELS: Record<string, string> = { oidc: 'SSO', jwt: 'Proxy' };
 
 export default function UsersPage() {
   const [users, setUsers] = useState<User[]>([]);

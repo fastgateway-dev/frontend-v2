@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { signInApi, ssoApi } from '@/lib/api';
 import type { JwtProvider, JwtSettings, SignInPolicy } from '@/types';
@@ -25,15 +25,16 @@ const provider = (n: number): JwtProvider => ({
 const open: SignInPolicy = { allowedDomains: [], allowedEmails: [], autoRegister: true, forceSSO: false };
 const closed: SignInPolicy = { ...open, allowedDomains: ['example.com'] };
 
-const setup = (over: Partial<JwtSettings> = {}, policy: SignInPolicy | undefined = closed) => {
+const setup = (over: Partial<JwtSettings> = {}, policy: SignInPolicy | 'unknown' = closed) => {
   const saved = { enabled: true, providers: [provider(1), provider(2)], ...over };
-  getPolicy.mockResolvedValue(policy);
+  const known = policy === 'unknown' ? undefined : policy;
+  getPolicy.mockResolvedValue(known);
   (signInApi.getJwt as jest.Mock).mockResolvedValue(saved);
   const onSaved = jest.fn();
   function Page() {
     const [current, setCurrent] = useState<JwtSettings>(saved);
     onSaved.mockImplementation(setCurrent);
-    return <JwtSection saved={current} onSaved={onSaved} policy={policy} />;
+    return <JwtSection saved={current} onSaved={onSaved} policy={known} />;
   }
   render(<Page />);
   return { onSaved, user: userEvent.setup() };
@@ -106,6 +107,28 @@ test('Add provider is off at 10', async () => {
   expect(button('Add provider')).toBeDisabled();
   await user.click(button('Remove Proxy 10'));
   expect(button('Add provider')).toBeEnabled();
+});
+
+test('after the 10th provider, the focus goes to the list, because Add provider is off', async () => {
+  const { user } = setup({ providers: Array.from({ length: 9 }, (_, i) => provider(i + 1)) });
+  await user.click(button('Add provider'));
+  for (const [label, text] of [['Header', 'X'], ['Issuer', 'i'], ['Audience', 'a'], ['JWKS URL', 'https://example.com']]) {
+    await user.type(screen.getByLabelText(label), text);
+  }
+  await user.click(button('Done'));
+  expect(button('Add provider')).toBeDisabled();
+  expect(screen.getByRole('heading', { name: 'Providers' })).toHaveFocus();
+});
+
+test('Done never replaces another provider when the list changed meanwhile', async () => {
+  const { user } = setup();
+  await user.click(button('Edit Proxy 1'));
+  fireEvent.click(button('Remove Proxy 1')); // the page behind is inert, but nothing may depend on that
+  await user.type(screen.getByLabelText('Label'), ' edited');
+  await user.click(button('Done'));
+  await user.click(save());
+  await screen.findByText('Saved.');
+  expect(updateJwt.mock.calls[0][0].providers).toEqual([provider(2), { ...provider(1), label: 'Proxy 1 edited' }]);
 });
 
 test('after a removal, the focus goes to the list', async () => {
@@ -191,8 +214,11 @@ describe('warnings', () => {
     expect(screen.queryByText(everyone)).not.toBeInTheDocument();
   });
 
-  test('not with an allowlist, nor when the policy is unknown', () => {
-    setup({}, { ...open, allowedEmails: ['ana@example.com'] });
+  test.each<[string, SignInPolicy | 'unknown']>([
+    ['with an allowlist', { ...open, allowedEmails: ['ana@example.com'] }],
+    ['when the policy is unknown', 'unknown'],
+  ])('not %s', (_, policy) => {
+    setup({}, policy);
     expect(screen.queryByText(everyone)).not.toBeInTheDocument();
   });
 

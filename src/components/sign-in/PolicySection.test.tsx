@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { signInApi, ssoApi } from '@/lib/api';
 import type { SignInPolicyView } from '@/types';
@@ -21,7 +21,11 @@ const saved: SignInPolicyView = {
   hasPasswordOwner: true,
 };
 
-const setup = (over: Partial<SignInPolicyView> = {}, stored: { oidc?: boolean; jwt?: boolean } = {}) => {
+interface Stored {
+  oidc?: boolean;
+  jwt?: boolean;
+}
+const setup = (over: Partial<SignInPolicyView> = {}, stored: Stored = {}) => {
   const policy = { ...saved, ...over };
   getPolicy.mockResolvedValue(policy);
   (ssoApi.getConfig as jest.Mock).mockResolvedValue({ enabled: stored.oidc ?? false });
@@ -30,7 +34,7 @@ const setup = (over: Partial<SignInPolicyView> = {}, stored: { oidc?: boolean; j
   function Page() {
     const [current, setCurrent] = useState(policy);
     onSaved.mockImplementation(setCurrent);
-    return <PolicySection saved={current} onSaved={onSaved} />;
+    return <PolicySection saved={current} onSaved={onSaved} jwtEnabled={stored.jwt} />;
   }
   render(<Page />);
   return { onSaved, user: userEvent.setup() };
@@ -80,6 +84,53 @@ test('says what an empty list means, and that both lists must match', () => {
   expect(screen.getByLabelText('Allowed emails')).toHaveAccessibleDescription(/empty.*every email.*must match both/i);
 });
 
+test('one press on Save saves, although the typed email brings up a warning', async () => {
+  const { user } = setup();
+  await user.type(screen.getByLabelText('Allowed emails'), 'bo@example.org');
+  await user.pointer({ keys: '[MouseLeft>]', target: save() });
+  // It would move the button from under the pointer.
+  expect(screen.queryByText(/always be refused/)).not.toBeInTheDocument();
+  await user.pointer('[/MouseLeft]');
+  expect(screen.getByText(/always be refused/)).toBeInTheDocument();
+  expect(updatePolicy).toHaveBeenCalledWith(expect.objectContaining({ allowedEmails: ['bo@example.org'] }));
+});
+
+describe('the note that people who came in through the proxy are signed out', () => {
+  const note = () => screen.queryByText(/came in through the proxy.*next refresh.*15 minutes.*owners/);
+
+  test('when an entry goes, until it is back, in any case', async () => {
+    const { user } = setup({ allowedDomains: ['example.com', 'example.org'] }, { jwt: true });
+    expect(note()).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove example.org' }));
+    expect(note()).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Allowed domains'), 'Example.org{Enter}');
+    expect(note()).not.toBeInTheDocument();
+  });
+
+  test('when the first entry ends "everyone"', async () => {
+    const { user } = setup({}, { jwt: true });
+    await user.type(screen.getByLabelText('Allowed emails'), 'ana@example.com{Enter}');
+    expect(note()).toBeInTheDocument();
+  });
+
+  test('not when the last entry goes, because then everyone may sign in', async () => {
+    const { user } = setup({}, { jwt: true });
+    await user.click(screen.getByRole('button', { name: 'Remove example.com' }));
+    expect(note()).not.toBeInTheDocument();
+  });
+
+  test('not when JWT sign-in is off, but also when that is unknown', async () => {
+    const two = { allowedDomains: ['example.com', 'example.org'] };
+    const { user } = setup(two, { jwt: false });
+    await user.click(screen.getByRole('button', { name: 'Remove example.org' }));
+    expect(note()).not.toBeInTheDocument();
+    cleanup();
+    setup(two);
+    await user.click(screen.getByRole('button', { name: 'Remove example.org' }));
+    expect(note()).toBeInTheDocument();
+  });
+});
+
 test('warns about emails outside the allowed domains', async () => {
   const { user } = setup();
   await user.type(screen.getByLabelText('Allowed emails'), 'ana@Example.com{Enter}bo@example.org{Enter}');
@@ -127,9 +178,12 @@ test('shows any other error in the section', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent("can't save the sign-in settings right now");
 });
 
-test('without an answer, says that the save is not certain', async () => {
+test.each([
+  ['no answer', new Error('Network Error')],
+  ['a 502 from the frontend', { response: { status: 502, data: { error: 'Backend unavailable' } } }],
+])('after %s, says that the save is not certain', async (_, error) => {
   const { user } = setup();
-  updatePolicy.mockRejectedValue(new Error('Network Error'));
+  updatePolicy.mockRejectedValue(error);
   await user.click(save());
   expect(await screen.findByRole('alert')).toHaveTextContent(/may not be saved/);
 });

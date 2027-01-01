@@ -1,6 +1,6 @@
 import apiClient from './client';
 import { expectShape } from './expect-shape';
-import type { SSOPublicConfig, SSOConfig, SSOConfigInput } from '@/types';
+import type { SSOConfig, SSOConfigInput } from '@/types';
 
 const toConfig = (data: unknown) =>
   expectShape<SSOConfig>(
@@ -14,12 +14,6 @@ const toConfig = (data: unknown) =>
   );
 
 export const ssoApi = {
-  // Public - get SSO status for login page (no auth required)
-  getPublicConfig: async (): Promise<SSOPublicConfig> => {
-    const response = await apiClient.get<SSOPublicConfig>('/auth/sso/config');
-    return response.data;
-  },
-
   // Admin - get the OIDC settings (owner only)
   getConfig: async (): Promise<SSOConfig> => {
     const response = await apiClient.get('/settings/sso');

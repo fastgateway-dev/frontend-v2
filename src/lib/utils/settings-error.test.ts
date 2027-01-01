@@ -1,10 +1,17 @@
-import { fieldProblem, serverError } from './settings-error';
+import { fieldProblem, saveRefusal, serverError } from './settings-error';
 
 test('serverError gives only a text that the server wrote', () => {
   expect(serverError({ response: { data: { error: 'no' } } })).toBe('no');
   expect(serverError({ response: { data: '<html>error</html>' } })).toBeUndefined();
   expect(serverError({ response: { data: { error: ' ' } } })).toBeUndefined();
   expect(serverError(new Error('Network Error'))).toBeUndefined();
+});
+
+test('saveRefusal leaves out what does not say whether the save was done', () => {
+  const answer = (status: number) => ({ response: { status, data: { error: 'no' } } });
+  expect([400, 403, 500].map((status) => saveRefusal(answer(status)))).toEqual(['no', 'no', 'no']);
+  expect([502, 503, 504].map((status) => saveRefusal(answer(status)))).toEqual([undefined, undefined, undefined]);
+  expect(saveRefusal(new Error('Network Error'))).toBeUndefined();
 });
 
 describe('fieldProblem', () => {

@@ -103,7 +103,7 @@ export default function SignInPage() {
       </div>
 
       <Section title="Who may sign in" settings={policy}>
-        {(saved) => <PolicySection saved={saved} onSaved={policy.setSaved} />}
+        {(saved) => <PolicySection saved={saved} onSaved={policy.setSaved} jwtEnabled={jwt.saved?.enabled} />}
       </Section>
       <Section title="OIDC" settings={oidc}>
         {(saved) => <OidcSection saved={saved} onSaved={oidc.setSaved} />}

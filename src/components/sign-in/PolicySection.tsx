@@ -3,8 +3,8 @@
 import { useState } from 'react';
 import { TagInput } from '@/components/ui';
 import { signInApi } from '@/lib/api';
-import { confirmForceSso } from '@/lib/utils/force-sso';
-import { fieldProblem, SAVE_UNCERTAIN, serverError } from '@/lib/utils/settings-error';
+import { confirmForceSso, lowerAscii } from '@/lib/utils/force-sso';
+import { fieldProblem, SAVE_UNCERTAIN, saveRefusal } from '@/lib/utils/settings-error';
 import type { SignInPolicy, SignInPolicyView } from '@/types';
 import { CheckboxField, SectionForm, Warning, type SaveOutcome } from './SectionForm';
 
@@ -12,6 +12,8 @@ interface PolicySectionProps {
   /** As the server last returned it. */
   saved: SignInPolicyView;
   onSaved: (policy: SignInPolicyView) => void;
+  /** Whether JWT sign-in is on, as stored. Undefined while it is not known. */
+  jwtEnabled?: boolean;
 }
 
 const FIELD_IDS = { allowedDomains: 'allowed-domains', allowedEmails: 'allowed-emails' };
@@ -34,7 +36,13 @@ const emailsOutside = ({ allowedDomains, allowedEmails }: SignInPolicy): string[
   });
 };
 
-export function PolicySection({ saved, onSaved }: PolicySectionProps) {
+/** Whether someone whom the list `before` lets in may be refused by `after`. An empty list lets in everyone. */
+const letsInFewer = (before: string[], after: string[]): boolean => {
+  const kept = after.map(lowerAscii);
+  return after.length > 0 && (before.length === 0 || before.some((entry) => !kept.includes(lowerAscii(entry))));
+};
+
+export function PolicySection({ saved, onSaved, jwtEnabled }: PolicySectionProps) {
   const [form, setForm] = useState(() => toForm(saved));
   const [errors, setErrors] = useState<Partial<Record<ListField, string>>>({});
   const change = (part: Partial<SignInPolicy>) => setForm((current) => ({ ...current, ...part }));
@@ -52,7 +60,7 @@ export function PolicySection({ saved, onSaved }: PolicySectionProps) {
       onSaved(updated);
       return 'saved';
     } catch (error) {
-      const message = serverError(error);
+      const message = saveRefusal(error);
       if (!message) return { error: SAVE_UNCERTAIN };
       const problem = fieldProblem(message, {
         allowedDomains: form.allowedDomains,
@@ -65,6 +73,9 @@ export function PolicySection({ saved, onSaved }: PolicySectionProps) {
   };
 
   const outside = emailsOutside(form);
+  const cutsOff =
+    jwtEnabled !== false &&
+    (letsInFewer(saved.allowedDomains, form.allowedDomains) || letsInFewer(saved.allowedEmails, form.allowedEmails));
 
   return (
     <SectionForm
@@ -116,6 +127,13 @@ export function PolicySection({ saved, onSaved }: PolicySectionProps) {
         checked={form.forceSSO}
         onChange={(forceSSO) => change({ forceSSO })}
       />
+      {cutsOff && (
+        <Warning>
+          After you save, people who came in through the proxy and no longer match these lists are signed out at their
+          next refresh, within about 15 minutes. That includes owners, and you if you came in that way. Sessions from
+          OIDC or a password are not affected by this.
+        </Warning>
+      )}
     </SectionForm>
   );
 }

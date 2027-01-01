@@ -133,6 +133,7 @@ describe('another issuer URL', () => {
     await user.click(save());
     await waitFor(() => expect(secret()).toHaveFocus());
     expect(secret()).toHaveAccessibleDescription(/stored issuer URL is different/);
+    expect(secret()).not.toHaveAccessibleDescription(/blank/);
   });
 });
 

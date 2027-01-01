@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/stores/auth';
+import { AUTH_LABELS } from '@/lib/utils/auth-labels';
 import { loadPage } from '@/lib/utils/load-page';
 import { authApi } from '@/lib/api/auth';
 import { globalTeamsApi, projectsApi, permissionsApi } from '@/lib/api';
@@ -11,9 +12,6 @@ import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { User, Shield, Eye, EyeOff, Check, Key, Users, FolderOpen, ChevronDown, ChevronRight, Plus, Copy, Trash2, Lock, AlertTriangle } from 'lucide-react';
 import type { Team, Project, ProjectPermissions, ApiToken, ApiTokenCapabilities } from '@/types';
-
-/** The accounts that did not start with a password. */
-const AUTH_LABELS: Record<string, string> = { oidc: 'SSO', jwt: 'Proxy' };
 
 type Tab = 'account' | 'security' | 'api-keys' | 'access';
 

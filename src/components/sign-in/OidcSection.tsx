@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Input, TagInput } from '@/components/ui';
 import { ssoApi } from '@/lib/api';
 import { confirmForceSso } from '@/lib/utils/force-sso';
-import { fieldProblem, SAVE_UNCERTAIN, serverError } from '@/lib/utils/settings-error';
+import { fieldProblem, SAVE_UNCERTAIN, saveRefusal } from '@/lib/utils/settings-error';
 import type { SSOConfig, SSOConfigInput } from '@/types';
 import { CheckboxField, SectionForm, type SaveOutcome } from './SectionForm';
 
@@ -94,7 +94,7 @@ export function OidcSection({ saved, onSaved }: OidcSectionProps) {
       onSaved(updated);
       return 'saved';
     } catch (error) {
-      const message = serverError(error);
+      const message = saveRefusal(error);
       if (!message) return { error: SAVE_UNCERTAIN };
       if (message === 'clientSecret is required when issuerUrl changes') {
         // This form saw no change, so another owner has saved another issuer.
@@ -113,6 +113,11 @@ export function OidcSection({ saved, onSaved }: OidcSectionProps) {
       return problem ? fail({ [problem.field]: problem.text }) : { error: message };
     }
   };
+
+  let secretHint: string | undefined;
+  if (issuerChanged) secretHint = ISSUER_CHANGED;
+  // An error at the secret means that a blank one is refused.
+  else if (!isFirstSetup && !errors.clientSecret) secretHint = 'Leave it blank to keep the stored client secret.';
 
   return (
     <SectionForm
@@ -158,9 +163,7 @@ export function OidcSection({ saved, onSaved }: OidcSectionProps) {
         type="password"
         // Keeps the browser from filling in the owner's own password.
         autoComplete="new-password"
-        hint={
-          issuerChanged ? ISSUER_CHANGED : isFirstSetup ? undefined : 'Leave it blank to keep the stored client secret.'
-        }
+        hint={secretHint}
         error={errors.clientSecret}
         value={form.clientSecret}
         onChange={(e) => change({ clientSecret: e.target.value })}

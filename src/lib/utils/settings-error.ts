@@ -9,6 +9,16 @@ export function serverError(error: unknown): string | undefined {
 }
 
 /**
+ * The server's text for a save that it refused. Undefined when the save may
+ * have been done: there was no answer, or only one from something in between,
+ * such as the 502 of this app's own proxy when the backend did not answer it.
+ */
+export function saveRefusal(error: unknown): string | undefined {
+  const status = (error as { response?: { status?: number } } | null)?.response?.status;
+  return status === 502 || status === 503 || status === 504 ? undefined : serverError(error);
+}
+
+/**
  * Finds the field that a refusal such as `allowedDomains[1] must be a domain`
  * is about, and words it for that field. The server counts entries from 0;
  * people see the number counted from 1 and the value. `fields` has the fields

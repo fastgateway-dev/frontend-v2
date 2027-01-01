@@ -12,7 +12,7 @@ import {
   providerName,
   sameProvider,
 } from '@/lib/utils/jwt-provider';
-import { SAVE_UNCERTAIN, serverError } from '@/lib/utils/settings-error';
+import { SAVE_UNCERTAIN, saveRefusal, serverError } from '@/lib/utils/settings-error';
 import type { JwtProvider, JwtSettings, SignInPolicy } from '@/types';
 import { JwtProviderModal } from './JwtProviderModal';
 import { CheckboxField, SectionForm, Warning, type SaveOutcome } from './SectionForm';
@@ -41,7 +41,8 @@ export function JwtSection({ saved, onSaved, policy }: JwtSectionProps) {
   const listHeading = useRef<HTMLHeadingElement>(null);
   const [enabled, setEnabled] = useState(saved.enabled);
   const [providers, setProviders] = useState(saved.providers);
-  const [editing, setEditing] = useState<number | 'new' | null>(null);
+  // The provider itself, not its place: the list may change meanwhile.
+  const [editing, setEditing] = useState<JwtProvider | 'new' | null>(null);
   // By the provider that was tested: an edit makes a new object, so a result
   // never stands next to other values than it is for.
   const [tests, setTests] = useState<ReadonlyMap<JwtProvider, TestState>>(new Map());
@@ -60,7 +61,7 @@ export function JwtSection({ saved, onSaved, policy }: JwtSectionProps) {
       onSaved(updated);
       return 'saved';
     } catch (error) {
-      const message = serverError(error);
+      const message = saveRefusal(error);
       return { error: message ? explainProviderError(message, providers) : SAVE_UNCERTAIN };
     }
   };
@@ -88,7 +89,8 @@ export function JwtSection({ saved, onSaved, policy }: JwtSectionProps) {
   };
 
   const finishEditing = (provider: JwtProvider) => {
-    setProviders(editing === 'new' ? [...providers, provider] : providers.map((p, i) => (i === editing ? provider : p)));
+    const isInList = providers.some((p) => p === editing);
+    setProviders(isInList ? providers.map((p) => (p === editing ? provider : p)) : [...providers, provider]);
     setEditing(null);
   };
 
@@ -152,7 +154,7 @@ export function JwtSection({ saved, onSaved, policy }: JwtSectionProps) {
                           variant="secondary"
                           size="sm"
                           aria-label={`Edit ${name}`}
-                          onClick={() => setEditing(index)}
+                          onClick={() => setEditing(provider)}
                         >
                           Edit
                         </Button>
@@ -207,8 +209,9 @@ export function JwtSection({ saved, onSaved, policy }: JwtSectionProps) {
 
       {editing !== null && (
         <JwtProviderModal
-          provider={editing === 'new' ? undefined : providers[editing]}
-          others={providers.filter((_, i) => i !== editing)}
+          provider={editing === 'new' ? undefined : editing}
+          others={providers.filter((p) => p !== editing)}
+          fallbackFocus={listHeading}
           onClose={() => setEditing(null)}
           onDone={finishEditing}
         />
