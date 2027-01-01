@@ -394,25 +394,193 @@ it.each(['1', 'failed'])('a password sign-in clears the flag (%s), a refused one
   expect(flag()).toBeNull();
 });
 
-it.each(['1', 'failed'])('signInAgain clears the flag (%s) and checks', async (value) => {
-  setFlag(value);
-  refresh.mockResolvedValue({ status: 'signed_out' });
-  exchange.mockImplementation(gives('ana'));
+describe('signInAgain', () => {
+  beforeEach(() => refresh.mockResolvedValue({ status: 'signed_out' }));
 
-  await store().signInAgain();
+  it.each(['1', 'failed'])('clears the flag (%s) only once the person is signed in', async (value) => {
+    setFlag(value);
+    const during: (string | null)[] = [];
+    exchange.mockImplementation(async () => {
+      during.push(flag());
+      return gives('ana')();
+    });
+    api.getCurrentUser.mockImplementation(async () => {
+      during.push(flag());
+      return ana;
+    });
 
-  expect(flag()).toBeNull();
-  expect(store()).toMatchObject({ user: ana, isAuthenticated: true });
+    await store().signInAgain();
+
+    // So closing or reloading the page in between keeps it.
+    expect(during).toEqual([value, value]);
+    expect(flag()).toBeNull();
+    expect(store()).toMatchObject({ user: ana, isAuthenticated: true });
+  });
+
+  it('takes up a session that a failed sign-out left', async () => {
+    setFlag('failed');
+    refresh.mockImplementation(gives('ana'));
+
+    await store().signInAgain();
+
+    expect(exchange).not.toHaveBeenCalled();
+    expect(flag()).toBeNull();
+    expect(store().isAuthenticated).toBe(true);
+  });
+
+  it.each([
+    ['the refresh is unavailable', () => refresh.mockResolvedValue({ status: 'unavailable' })],
+    ['the config is unavailable', () => getPublicConfig.mockRejectedValue(new Error('offline'))],
+    ['there is no usable JWT', () => exchange.mockResolvedValue({ status: 'signed_out' })],
+    ['the person is refused', () => exchange.mockResolvedValue({ status: 'denied', reason: 'no' })],
+    ['the exchange is unavailable', () => exchange.mockResolvedValue({ status: 'unavailable' })],
+    ['the user cannot be loaded', () => {
+      exchange.mockImplementation(gives('ana'));
+      api.getCurrentUser.mockRejectedValue({ response: { status: 503 } });
+    }],
+    ['the new session is refused', () => {
+      exchange.mockImplementation(gives('ana'));
+      api.getCurrentUser.mockRejectedValue({ response: { status: 401 } });
+    }],
+  ])('keeps the flag when %s, and can be tried again', async (_label, arrange) => {
+    for (const value of ['1', 'failed']) {
+      setFlag(value);
+      arrange();
+
+      await store().signInAgain();
+
+      expect(store().isAuthenticated).toBe(false);
+      expect(flag()).toBe(value);
+    }
+
+    refresh.mockResolvedValue({ status: 'signed_out' });
+    getPublicConfig.mockResolvedValue({ proxyJwtEnabled: true });
+    exchange.mockImplementation(gives('ana'));
+    api.getCurrentUser.mockResolvedValue(ana);
+    await store().signInAgain();
+    expect(store().isAuthenticated).toBe(true);
+    expect(flag()).toBeNull();
+  });
+
+  it('does not settle for a check that runs already and respects the flag', async () => {
+    const first = deferred<unknown>();
+    refresh.mockReturnValueOnce(first.promise);
+    exchange.mockImplementation(gives('ana'));
+    const check = store().checkAuth();
+    setFlag();
+
+    const asked = store().signInAgain();
+    first.resolve({ status: 'signed_out' });
+    await Promise.all([check, asked]);
+
+    expect(store().isAuthenticated).toBe(true);
+    expect(exchange).toHaveBeenCalledTimes(1);
+  });
+
+  it('wins over a sign-out in another tab meanwhile', async () => {
+    exchange.mockImplementation(async () => {
+      setFlag();
+      return gives('ana')();
+    });
+
+    await store().signInAgain();
+
+    expect(end).not.toHaveBeenCalled();
+    expect(flag()).toBeNull();
+    expect(store().isAuthenticated).toBe(true);
+  });
 });
 
-it('an exchange clears a flag that was set while it ran', async () => {
+it.each(['1', 'failed'])('a check that nobody asked for leaves the flag of another tab (%s)', async (value) => {
+  setAccessToken(tokenOf('ana'));
+  setFlag(value);
+
+  await store().checkAuth();
+
+  expect(store().isAuthenticated).toBe(true);
+  expect(flag()).toBe(value);
+});
+
+// The person signed out in another tab while this one signed in by itself.
+it.each([
+  ['1', 'ended', '1'],
+  ['1', 'no_session', '1'],
+  ['1', 'failed', 'failed'],
+  ['failed', 'ended', 'failed'],
+  ['failed', 'failed', 'failed'],
+])('an automatic exchange under a new flag (%s) is undone: %s leaves %s', async (value, result, left) => {
   refresh.mockResolvedValue({ status: 'signed_out' });
   exchange.mockImplementation(async () => {
-    setFlag();
+    setFlag(value);
     return gives('ana')();
+  });
+  const during: unknown[] = [];
+  end.mockImplementation(async () => {
+    during.push(getAccessToken(), flag());
+    return ends(result)();
   });
 
   await store().checkAuth();
 
-  expect(flag()).toBeNull();
+  // With the new session's token, and "failed" until the server has answered.
+  expect(during).toEqual([tokenOf('ana'), 'failed']);
+  expect(flag()).toBe(left);
+  expect(getAccessToken()).toBeNull();
+  expect(api.getCurrentUser).not.toHaveBeenCalled();
+  expect(store()).toMatchObject({ user: null, isLoading: false, isAuthenticated: false });
+});
+
+it('undoing an automatic exchange leaves what other tabs did meanwhile', async () => {
+  refresh.mockResolvedValue({ status: 'signed_out' });
+  for (const [before, meanwhile] of [['1', null], ['failed', '1'], ['failed', null]] as const) {
+    exchange.mockImplementation(async () => {
+      setFlag(before);
+      return gives('ana')();
+    });
+    end.mockImplementation(async () => {
+      if (meanwhile) setFlag(meanwhile);
+      else window.localStorage.removeItem(FLAG);
+      return ends('ended')();
+    });
+
+    await store().checkAuth();
+
+    expect(flag()).toBe(meanwhile);
+    window.localStorage.clear();
+  }
+});
+
+describe('the public sign-in config', () => {
+  const config = { enabled: true, providerName: 'Example', proxyJwtEnabled: true };
+
+  it('is kept when a check reads it', async () => {
+    refresh.mockResolvedValue({ status: 'signed_out' });
+    exchange.mockResolvedValue({ status: 'signed_out' });
+    getPublicConfig.mockResolvedValue(config);
+
+    await store().checkAuth();
+
+    expect(store().signInConfig).toEqual(config);
+  });
+
+  it.each([
+    ['no answer', () => Promise.reject(new Error('offline'))],
+    ["an access proxy's HTML", () => Promise.resolve('<html></html>')],
+  ])('stays as it was after %s', async (_label, answer) => {
+    getPublicConfig.mockImplementationOnce(answer);
+    await expect(store().loadSignInConfig()).resolves.toBe(false);
+    expect(store().signInConfig).toBeNull();
+
+    getPublicConfig.mockResolvedValueOnce(config);
+    await expect(store().loadSignInConfig()).resolves.toBe(true);
+    getPublicConfig.mockImplementationOnce(answer);
+    await store().loadSignInConfig();
+    expect(store().signInConfig).toEqual(config);
+  });
+
+  it('is asked for once by callers at the same time', async () => {
+    await Promise.all([store().loadSignInConfig(), store().loadSignInConfig()]);
+
+    expect(getPublicConfig).toHaveBeenCalledTimes(1);
+  });
 });

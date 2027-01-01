@@ -744,6 +744,75 @@ describe('api client tokens', () => {
         expect(sent).toEqual([`logout Bearer ${A}`]);
       });
 
+      describe('while the sign-out is pending', () => {
+        // A sign-out without an answer yet, and a background request whose
+        // refresh is refused meanwhile.
+        async function signingOut() {
+          const client = loadClient();
+          const location = stubLocation('/projects');
+          client.setAccessToken(A);
+          serveAxios(client, []);
+          let answer!: (result: { status: number } | Error) => void;
+          postSpy.mockImplementation((url: string) =>
+            url.endsWith('/logout')
+              ? new Promise((resolve, reject) => {
+                  answer = (result) => (result instanceof Error ? reject(result) : resolve(result));
+                })
+              : Promise.reject(httpError(401))
+          );
+          const ended = client.endSession();
+          await expect(client.default.get('/notifications')).rejects.toMatchObject(is401);
+          return { client, location, ended, answer: (result: { status: number } | Error) => answer(result) };
+        }
+
+        it.each([
+          ['works', { status: 204 }, 'ended'],
+          ['fails', networkError(), 'failed'],
+        ])('a refused refresh leaves the navigation to it when it %s', async (_label, result, outcome) => {
+          const { client, location, ended, answer } = await signingOut();
+          expect(location.href).toBe('/projects');
+
+          answer(result);
+          await expect(ended).resolves.toBe(outcome);
+          expect(location.href).toBe('/projects');
+
+          // Afterwards, a session that ends leaves the page again.
+          client.setAccessToken(A);
+          await expect(client.default.get('/notifications')).rejects.toMatchObject(is401);
+          expect(location.href).toBe('/login');
+        });
+      });
+
+      it.each([
+        ['the sign-out', A, (url: string) => url.endsWith('/logout')],
+        ['its refresh', null, (url: string) => url.endsWith('/refresh')],
+      ])('fails when %s never answers, and sends nothing later', async (_label, token, hangs) => {
+        jest.useFakeTimers();
+        try {
+          const client = loadClient();
+          stubLocation('/projects');
+          if (token) client.setAccessToken(token);
+          let answer!: (response: unknown) => void;
+          postSpy.mockImplementation((url: string) =>
+            hangs(url) ? new Promise((resolve) => (answer = resolve)) : Promise.reject(new Error('unexpected request'))
+          );
+          const ended = client.endSession();
+
+          await jest.advanceTimersByTimeAsync(15_000);
+          await expect(ended).resolves.toBe('failed');
+          expect(client.getAccessToken()).toBeNull();
+
+          // Someone signs in before the old answer arrives.
+          client.setAccessToken(B);
+          answer({ status: 200, data: { accessToken: A2 } });
+          await jest.advanceTimersByTimeAsync(0);
+          expect(postSpy).toHaveBeenCalledTimes(1);
+          expect(client.getAccessToken()).toBe(B);
+        } finally {
+          jest.useRealTimers();
+        }
+      });
+
       it("does not end another person's session from this person's page", async () => {
         const client = loadClient();
         stubLocation('/projects');

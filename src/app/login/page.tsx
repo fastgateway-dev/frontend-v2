@@ -11,12 +11,13 @@ import { ssoApi } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
 import { pathAfterSignIn } from '@/lib/utils/login-path';
 import { signOutState, type SignOutState } from '@/lib/utils/signed-out-flag';
-import type { SSOPublicConfig } from '@/types';
 
 interface LoginForm {
   username: string;
   password: string;
 }
+
+const CONFIG_RETRY_MS = 5_000;
 
 // The backend's text for an account that Force SSO or an OIDC link keeps from
 // using a password.
@@ -36,11 +37,13 @@ const DID_NOT_SIGN_IN = "That didn't sign you in. Use another way below.";
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { isAuthenticated, isLoading, unavailable, signInError, login, checkAuth, signInAgain, retrySignOut } =
-    useAuthStore();
+  const { isAuthenticated, isLoading, unavailable, signInError, signInConfig, ...auth } = useAuthStore();
+  const { login, checkAuth, signInAgain, retrySignOut, loadSignInConfig } = auth;
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [ssoConfig, setSSOConfig] = useState<SSOPublicConfig | null>(null);
+  // Whether the config was missing at some point, here or in the check that sent
+  // the person here, so that the automatic sign-in may have been skipped.
+  const [wasConfigMissing, setWasConfigMissing] = useState(signInConfig === null && !isLoading);
   // Whether the person had signed out when the page opened, or after a retry.
   // null until the browser's storage has been read, which the server can't do.
   const [signOut, setSignOut] = useState<SignOutState | null>(null);
@@ -61,8 +64,30 @@ function LoginContent() {
 
   useEffect(() => {
     setSignOut(signOutState());
-    ssoApi.getPublicConfig().then(setSSOConfig).catch(() => {});
   }, []);
+
+  // The config decides which ways to sign in the page offers. While it can't be
+  // read, ask for it every few seconds, and after everything the person tries.
+  const isConfigMissing = signInConfig === null;
+  useEffect(() => {
+    if (!isConfigMissing) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let isActive = true;
+    const load = async () => {
+      if ((await loadSignInConfig()) || !isActive) return;
+      setWasConfigMissing(true);
+      timer = setTimeout(load, CONFIG_RETRY_MS);
+    };
+    load();
+    return () => {
+      isActive = false;
+      clearTimeout(timer);
+    };
+  }, [isConfigMissing, loadSignInConfig]);
+
+  const loadMissingConfig = () => {
+    if (isConfigMissing) loadSignInConfig();
+  };
 
   // isLoading is true only until the first check of this page load. When a
   // guard's check has sent the person here, it is not repeated.
@@ -83,11 +108,12 @@ function LoginContent() {
     if (asked && !isAsking) notice.current?.focus();
   }, [asked, isAsking]);
 
-  const askToSignIn = async (signIn: () => Promise<void>) => {
+  const askToSignIn = async () => {
     setAsked('signIn');
     setIsAsking(true);
-    await signIn();
+    await signInAgain();
     setIsAsking(false);
+    loadMissingConfig();
   };
 
   const askToSignOut = async () => {
@@ -96,6 +122,7 @@ function LoginContent() {
     await retrySignOut();
     setSignOut(signOutState());
     setIsAsking(false);
+    loadMissingConfig();
   };
 
   const onSubmit = async (data: LoginForm) => {
@@ -108,6 +135,7 @@ function LoginContent() {
     } catch (err) {
       setError(passwordSignInError(err));
       setIsSubmitting(false);
+      loadMissingConfig();
     }
   };
 
@@ -123,7 +151,7 @@ function LoginContent() {
   const problem = signInError ?? (unavailable ? CANT_CHECK_SIGN_IN : null);
   const warning =
     problem !== null
-      ? { title: problem, text: null, tryAgain: () => askToSignIn(checkAuth) }
+      ? { title: problem, text: null, tryAgain: askToSignIn }
       : signOut === 'failed'
         ? {
             title: 'You may still be signed in',
@@ -135,9 +163,11 @@ function LoginContent() {
         : null;
   // Without a problem, asking again is the way back in after a sign-out.
   const offersSignInAgain =
-    problem === null && Boolean(ssoConfig?.proxyJwtEnabled) && (signedOut || passwordChanged || asked !== null);
-  const didNotSignIn = problem === null && asked === 'signIn' && !isAsking;
+    problem === null &&
+    Boolean(signInConfig?.proxyJwtEnabled) &&
+    (signedOut || passwordChanged || asked !== null || wasConfigMissing);
   const isBlocked = isAsking || isSubmitting;
+  const didNotSignIn = problem === null && asked === 'signIn' && !isAsking;
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
@@ -199,7 +229,7 @@ function LoginContent() {
                 type="button"
                 variant={warning ? 'secondary' : 'primary'}
                 className="mb-4 w-full"
-                onClick={() => askToSignIn(signInAgain)}
+                onClick={askToSignIn}
                 isLoading={isAsking && asked === 'signIn'}
                 disabled={isBlocked}
               >
@@ -244,7 +274,7 @@ function LoginContent() {
               </Button>
             </form>
 
-            {ssoConfig?.enabled && (
+            {signInConfig?.enabled && (
               <div className="mt-4">
                 <div className="relative my-4">
                   <div className="absolute inset-0 flex items-center">
@@ -261,7 +291,7 @@ function LoginContent() {
                   disabled={isAsking}
                   className="w-full"
                 >
-                  Login with {ssoConfig.providerName || 'SSO'}
+                  Login with {signInConfig.providerName || 'SSO'}
                 </Button>
               </div>
             )}

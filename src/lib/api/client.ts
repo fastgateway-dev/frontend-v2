@@ -63,12 +63,16 @@ const userIdOf = (token: string): string | null => {
 
 const isLoginPage = () => typeof window !== 'undefined' && window.location.pathname.startsWith('/login');
 
+/** The sign-out that is waiting for the server, if any. */
+let endingSession: Promise<SignOutResult> | null = null;
+
 /**
  * Leaves for `path` with a full page load. The login and callback pages stay:
- * they show nobody's data and handle a missing session themselves.
+ * they show nobody's data and handle a missing session themselves. During a
+ * sign-out, whoever asked for it navigates once its result is known.
  */
 const leaveFor = (path: string) => {
-  if (typeof window !== 'undefined' && !isLoginPage()) {
+  if (typeof window !== 'undefined' && !isLoginPage() && !endingSession) {
     loadPage(path);
   }
 };
@@ -249,10 +253,11 @@ export const exchangeProxyJwt = shareInFlight(() =>
 export type SignOutResult = 'ended' | 'no_session' | 'failed';
 
 /** Asks the server to end every session of the person. Returns the status, or null without an answer. */
-const postLogout = async (token: string): Promise<number | null> => {
+const postLogout = async (token: string, signal: AbortSignal): Promise<number | null> => {
   try {
     const { status } = await axios.post('/api/v1/auth/logout', undefined, {
       headers: { Authorization: `Bearer ${token}` },
+      signal,
     });
     return status;
   } catch (error) {
@@ -260,19 +265,39 @@ const postLogout = async (token: string): Promise<number | null> => {
   }
 };
 
-const requestSignOut = async (): Promise<SignOutResult> => {
+const requestSignOut = async (signal: AbortSignal): Promise<SignOutResult> => {
   if (accessToken) {
-    const status = await postLogout(accessToken);
+    const status = await postLogout(accessToken, signal);
     if (status === 204) return 'ended';
     // The token was refused, but the refresh cookie may still be good.
     if (status !== 401 && status !== 403) return 'failed';
   }
   const session = await refreshSession();
+  // Once given up, the session there is now may be a later sign-in.
+  if (signal.aborted) return 'failed';
   if (session.status === 'signed_out') return 'no_session';
-  return session.status === 'ok' && (await postLogout(session.accessToken)) === 204 ? 'ended' : 'failed';
+  return session.status === 'ok' && (await postLogout(session.accessToken, signal)) === 204 ? 'ended' : 'failed';
 };
 
-let endingSession: Promise<SignOutResult> | null = null;
+// Longer than the backend needs to fetch an access proxy's keys on a refresh.
+const SIGN_OUT_TIMEOUT_MS = 15_000;
+
+/** Gives up after a while, because the page waits for the result before it leaves. */
+const requestSignOutInTime = async (): Promise<SignOutResult> => {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<SignOutResult>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve('failed');
+    }, SIGN_OUT_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([requestSignOut(controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 /**
  * Ends the session on the server, and drops it here whatever the server says.
@@ -280,7 +305,7 @@ let endingSession: Promise<SignOutResult> | null = null;
  * when it has expired. Calls at the same time share one run. Never rejects.
  */
 export const endSession = (): Promise<SignOutResult> => {
-  endingSession ??= requestSignOut().finally(() => {
+  endingSession ??= requestSignOutInTime().finally(() => {
     clearTokens();
     endingSession = null;
   });
