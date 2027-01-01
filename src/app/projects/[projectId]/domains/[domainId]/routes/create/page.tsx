@@ -3110,6 +3110,7 @@ export default function CreateRoutePage() {
                                               onChange={(e) => setHcGrpcHostname(e.target.value)}
                                               disabled={hcHostnameControl === 'disabled'}
                                               readOnly={hcHostnameControl === 'clear-only'}
+                                              className="read-only:bg-gray-100"
                                             />
                                             {hcHostnameControl === 'clear-only' && (
                                               <Button type="button" variant="secondary" size="sm" onClick={() => setHcGrpcHostname('')}>
