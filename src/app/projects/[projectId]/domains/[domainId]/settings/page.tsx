@@ -204,6 +204,8 @@ export default function DomainSettingsPage() {
   const [mtlsEnabled, setMtlsEnabled] = useState(false);
   const [mtlsOptional, setMtlsOptional] = useState(true);
   const [mldsaClientCerts, setMldsaClientCerts] = useState(false);
+  // The saved value, which a save that stays on the page can change.
+  const [storedMldsaClientCerts, setStoredMldsaClientCerts] = useState(false);
   const [mtlsCACerts, setMtlsCACerts] = useState<MTLSCACert[]>([]);
   const [mtlsSanWhitelist, setMtlsSanWhitelist] = useState<MTLSSANEntry[]>([]);
   const [mtlsHashWhitelist, setMtlsHashWhitelist] = useState<string[]>([]);
@@ -606,6 +608,7 @@ export default function DomainSettingsPage() {
       setMtlsEnabled(mtls.enabled ?? false);
       setMtlsOptional(mtls.optional ?? true);
       setMldsaClientCerts(mtls.acceptMLDSAClientCertificates ?? false);
+      setStoredMldsaClientCerts(mtls.acceptMLDSAClientCertificates ?? false);
       setMtlsCACerts(mtls.caCerts ?? []);
       setMtlsSanWhitelist(mtls.sanWhitelist ?? []);
       setMtlsHashWhitelist(mtls.hashWhitelist ?? []);
@@ -613,6 +616,7 @@ export default function DomainSettingsPage() {
       setMtlsEnabled(false);
       setMtlsOptional(true);
       setMldsaClientCerts(false);
+      setStoredMldsaClientCerts(false);
       setMtlsCACerts([]);
       setMtlsSanWhitelist([]);
       setMtlsHashWhitelist([]);
@@ -1036,6 +1040,9 @@ export default function DomainSettingsPage() {
       const input = buildSettingsInput();
       const response = await domainsApi.updateSettings(projectId, domainId, input);
       setStoredHttp3(http3Enabled);
+      const sentMldsa = mldsaSwitchPayload(mtlsEnabled, mldsaClientCerts);
+      setStoredMldsaClientCerts(sentMldsa);
+      setMldsaClientCerts(sentMldsa);
       if (response?.warnings?.length) {
         setSaveWarnings(response.warnings);
         // The page stays open, so the manifests must catch up with the save.
@@ -1141,7 +1148,7 @@ export default function DomainSettingsPage() {
   const mldsaGate = featureGate(capabilities, 'mldsaCertificates', fetchFailed);
   const mldsaControl = mldsaSwitchControl(
     mldsaGate,
-    domainSettings?.settings?.mtls?.acceptMLDSAClientCertificates === true,
+    storedMldsaClientCerts,
     storedSignatureAlgorithms
   );
   const mldsaSwitchEnabled = mldsaControl === 'editable' || (mldsaControl === 'clear-only' && mldsaClientCerts);

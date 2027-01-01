@@ -72,7 +72,7 @@ test('ML-DSA is disabled with a note when the capability is off', async () => {
   await renderPage();
 
   expect(mldsaOption().disabled).toBe(true);
-  expect(screen.getByText(EG110_NOTE_NEEDS)).toBeInTheDocument();
+  expect(screen.getByText(`ML-DSA: ${EG110_NOTE_NEEDS}`)).toBeInTheDocument();
 });
 
 test('ML-DSA is disabled when the capabilities fetch fails', async () => {
@@ -80,7 +80,7 @@ test('ML-DSA is disabled when the capabilities fetch fails', async () => {
   await renderPage();
 
   expect(mldsaOption().disabled).toBe(true);
-  expect(screen.getByText(EG110_NOTE_UNKNOWN)).toBeInTheDocument();
+  expect(screen.getByText(`ML-DSA: ${EG110_NOTE_UNKNOWN}`)).toBeInTheDocument();
 });
 
 test('choosing ML-DSA shows parameter sets and warnings, and submits them', async () => {

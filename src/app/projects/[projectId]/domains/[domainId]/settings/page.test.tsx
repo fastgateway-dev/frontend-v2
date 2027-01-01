@@ -15,6 +15,7 @@ jest.mock('@/lib/api', () => ({
     get: jest.fn().mockResolvedValue({ id: 'd1', hostname: 'app.example.com' }),
     getSettings: jest.fn().mockResolvedValue(null),
     getYamls: jest.fn(),
+    update: jest.fn(),
     updateSettings: jest.fn(),
     previewSettings: jest.fn().mockResolvedValue({}),
     listTLSSecrets: jest.fn(),
@@ -38,6 +39,7 @@ const NOTICE_HEADING = 'Settings saved. Check these warnings:';
 const DOMAIN_PATH = '/projects/p1/domains/d1';
 
 const updateSettings = domainsApi.updateSettings as jest.Mock;
+const updateDomain = domainsApi.update as jest.Mock;
 const getYamls = domainsApi.getYamls as jest.Mock;
 const getSettings = domainsApi.getSettings as jest.Mock;
 const getCapabilities = projectsApi.getCapabilities as jest.Mock;
@@ -59,6 +61,7 @@ beforeEach(() => {
   mockPush.mockClear();
   scrollIntoView.mockClear();
   updateSettings.mockReset();
+  updateDomain.mockReset();
   getSettings.mockReset().mockResolvedValue(null);
   getCapabilities.mockReset().mockResolvedValue({});
   getDomain.mockReset().mockResolvedValue({ id: 'd1', hostname: 'app.example.com' });
@@ -261,6 +264,22 @@ describe('ML-DSA client certificates switch', () => {
     expect(sentInput().tls.signatureAlgorithms).toEqual(signatureAlgorithms);
   });
 
+  it('forgets a stored value once a save has cleared it', async () => {
+    await renderWith(closedGate, { mtls: { enabled: true, acceptMLDSAClientCertificates: true } });
+    await findGateNote();
+    updateSettings.mockResolvedValue({ warnings: ['w'] });
+    fireEvent.click(enableMTLS());
+    await clickSave();
+
+    fireEvent.click(enableMTLS());
+
+    expect(mldsaSwitch()).not.toBeChecked();
+    expect(mldsaSwitch()).toBeDisabled();
+    await clickSave();
+    expect(updateSettings.mock.calls[1][2].mtls.enabled).toBe(true);
+    expect(updateSettings.mock.calls[1][2].mtls.acceptMLDSAClientCertificates).toBeUndefined();
+  });
+
   it('notes that it has no effect with Max TLS 1.2', async () => {
     await renderWith(openGate, {
       mtls: { enabled: true, acceptMLDSAClientCertificates: true },
@@ -276,13 +295,15 @@ describe('HTTP/3 with an ML-DSA server certificate', () => {
   const http3Checkbox = () => screen.getByRole('checkbox', { name: 'Enable HTTP/3 (QUIC)' });
   const secretField = () => screen.getByLabelText('TLS Secret Name');
 
+  // A macrotask, so that the effect starting the fetch has run before we look.
+  const settleCertificateFetch = () => act(() => new Promise<void>((resolve) => setTimeout(resolve)));
+
   async function renderWith(domain: object, http3: boolean, keyAlgorithm = 'MLDSA') {
     getDomain.mockResolvedValue({ id: 'd1', hostname: 'app.example.com', ...domain });
     getSettings.mockResolvedValue({ settings: http3 ? { http3: { enabled: true } } : {} });
     getCertificate.mockResolvedValue({ id: certId, keyAlgorithm });
     await renderPage();
-    // Let the certificate fetch settle.
-    await act(async () => {});
+    await settleCertificateFetch();
   }
 
   it('warns under the HTTP/3 checkbox only while it is ticked', async () => {
@@ -327,6 +348,7 @@ describe('HTTP/3 with an ML-DSA server certificate', () => {
       fireEvent.change(secretField(), { target: { value: `cert-${certId}` } });
     });
 
+    expect(getCertificate).toHaveBeenCalledWith('p1', certId);
     expect(screen.queryByText(HTTP3_MLDSA_REFUSAL)).not.toBeInTheDocument();
   });
 
@@ -340,14 +362,41 @@ describe('HTTP/3 with an ML-DSA server certificate', () => {
     expect(screen.queryByText(HTTP3_MLDSA_REFUSAL)).not.toBeInTheDocument();
   });
 
+  it('warns once Update Certificate switches the domain to an ML-DSA certificate', async () => {
+    await renderWith({ tlsSecretName: 'my-tls' }, false);
+    fireEvent.click(http3Checkbox());
+    expect(screen.queryByText(HTTP3_MLDSA_REFUSAL)).not.toBeInTheDocument();
+    updateDomain.mockResolvedValue({
+      id: 'd1',
+      hostname: 'app.example.com',
+      tlsSecretName: `cert-${certId}`,
+      managedCertificateId: certId,
+    });
+    // The button needs a changed name; this one says nothing about the certificate.
+    fireEvent.change(secretField(), { target: { value: 'picked-tls' } });
+    expect(getCertificate).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Update Certificate' }));
+    });
+
+    expect(getCertificate).toHaveBeenCalledWith('p1', certId);
+    // Only under the checkbox: HTTP/3 is still stored off.
+    const warning = screen.getByText(HTTP3_MLDSA_REFUSAL);
+    expect(
+      http3Checkbox().compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
   it('shows no warning and still saves when the certificate fetch fails', async () => {
     getDomain.mockResolvedValue({ id: 'd1', hostname: 'app.example.com', managedCertificateId: certId });
     getSettings.mockResolvedValue({ settings: { http3: { enabled: true } } });
     getCertificate.mockRejectedValue(new Error('forbidden'));
     updateSettings.mockResolvedValue({});
     await renderPage();
-    await act(async () => {});
+    await settleCertificateFetch();
 
+    expect(getCertificate).toHaveBeenCalledWith('p1', certId);
     expect(screen.queryByText(HTTP3_MLDSA_REFUSAL)).not.toBeInTheDocument();
     await clickSave();
     expect(updateSettings.mock.calls[0][2].http3).toEqual({ enabled: true });

@@ -369,7 +369,9 @@ export default function CreateCertificatePage() {
                           ]}
                           error={formErrors.keyAlgorithm}
                         />
-                        <EG110GateNote gate={mldsaGate} />
+                        <EG110GateNote
+                          gate={{ ...mldsaGate, note: mldsaGate.note && `ML-DSA: ${mldsaGate.note}` }}
+                        />
                       </div>
                       <Select
                         id="keySize"
