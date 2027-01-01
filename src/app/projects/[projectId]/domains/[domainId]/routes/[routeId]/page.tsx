@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { ArrowLeft, Pencil, Trash2, Rocket, AlertCircle, Clock, CheckCircle, XCircle, Shield, History, GitCompareArrows } from 'lucide-react';
 import { Button, Card, CardContent, Badge, Checkbox, Tabs, TabsList, TabsTrigger, TabsContent, Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '@/components/ui';
 import { domainsApi, routesApi, permissionsApi, clientAttachmentsApi, routeVersionsApi, projectsApi } from '@/lib/api';
+import { LogsTab } from '@/components/logs/LogsTab';
 import { MetricsTab } from '@/components/metrics/MetricsTab';
 import type { RouteVersion } from '@/lib/api/route-versions';
 import type { Domain, Route, Project, ProjectPermissions, ClientRouteAttachment, AttachmentStatus, EffectiveIPEntry, AuthorizationRule, JWTProviderConfig } from '@/types';
@@ -548,6 +549,7 @@ export default function RouteDetailPage() {
             <TabsList>
               <TabsTrigger value="basic">Basic Info</TabsTrigger>
               <TabsTrigger value="metrics">Metrics</TabsTrigger>
+              <TabsTrigger value="logs">Logs</TabsTrigger>
               <TabsTrigger value="traffic">
                 Traffic
                 {getTrafficCount() > 0 && (
@@ -649,6 +651,17 @@ export default function RouteDetailPage() {
                 routeId={routeId}
                 metricsConfigured={Boolean(project?.metricsEndpointUrl)}
                 canEditProject={Boolean(permissions?.isProjectAdmin || permissions?.isOwner)}
+              />
+            </TabsContent>
+
+            {/* Logs Tab */}
+            <TabsContent value="logs">
+              <LogsTab
+                kind="route"
+                projectId={projectId}
+                domainId={domainId}
+                routeId={routeId}
+                isAdmin={Boolean(permissions?.isProjectAdmin || permissions?.isOwner)}
               />
             </TabsContent>
 

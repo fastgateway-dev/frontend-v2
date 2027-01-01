@@ -10,17 +10,33 @@ export const ACCESS_LOG_TEXT_DEFAULT =
   '%DURATION% %RESP(X-ENVOY-UPSTREAM-SERVICE-TIME)% "%REQ(X-FORWARDED-FOR)%" ' +
   '"%REQ(USER-AGENT)%" "%REQ(X-REQUEST-ID)%" "%REQ(:AUTHORITY)%" "%UPSTREAM_HOST%"';
 
+// Envoy Gateway's own default format. The Logs tab needs route_name and
+// :authority to tell which route and domain a request belongs to.
 export const ACCESS_LOG_JSON_DEFAULT: Record<string, string> = {
   start_time: '%START_TIME%',
   method: '%REQ(:METHOD)%',
-  path: '%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%',
+  'x-envoy-origin-path': '%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%',
   protocol: '%PROTOCOL%',
-  status: '%RESPONSE_CODE%',
+  response_code: '%RESPONSE_CODE%',
   response_flags: '%RESPONSE_FLAGS%',
+  response_code_details: '%RESPONSE_CODE_DETAILS%',
+  connection_termination_details: '%CONNECTION_TERMINATION_DETAILS%',
+  upstream_transport_failure_reason: '%UPSTREAM_TRANSPORT_FAILURE_REASON%',
+  bytes_received: '%BYTES_RECEIVED%',
+  bytes_sent: '%BYTES_SENT%',
   duration: '%DURATION%',
+  'x-envoy-upstream-service-time': '%RESP(X-ENVOY-UPSTREAM-SERVICE-TIME)%',
+  'x-forwarded-for': '%REQ(X-FORWARDED-FOR)%',
+  'user-agent': '%REQ(USER-AGENT)%',
+  'x-request-id': '%REQ(X-REQUEST-ID)%',
+  ':authority': '%REQ(:AUTHORITY)%',
+  upstream_host: '%UPSTREAM_HOST%',
   upstream_cluster: '%UPSTREAM_CLUSTER%',
-  request_id: '%REQ(X-REQUEST-ID)%',
-  user_agent: '%REQ(USER-AGENT)%',
+  upstream_local_address: '%UPSTREAM_LOCAL_ADDRESS%',
+  downstream_local_address: '%DOWNSTREAM_LOCAL_ADDRESS%',
+  downstream_remote_address: '%DOWNSTREAM_REMOTE_ADDRESS%',
+  requested_server_name: '%REQUESTED_SERVER_NAME%',
+  route_name: '%ROUTE_NAME%',
 };
 
 export type AccessLogFormatPreset =

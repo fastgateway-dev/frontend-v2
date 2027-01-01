@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { ArrowLeft, Plus, Route as RouteIcon, Rocket, Info, Search, Shield, Globe } from 'lucide-react';
 import { Button, Card, CardContent, Badge, Tabs, TabsList, TabsTrigger, TabsContent, Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '@/components/ui';
 import { domainsApi, routesApi, permissionsApi, projectsApi } from '@/lib/api';
+import { LogsTab } from '@/components/logs/LogsTab';
 import { MetricsTab } from '@/components/metrics/MetricsTab';
 import { NewRouteModal } from '@/components/NewRouteModal';
 import { aiApi } from '@/lib/api/ai';
@@ -230,6 +231,7 @@ export default function DomainDetailPage() {
                 Topology
               </TabsTrigger>
               <TabsTrigger value="metrics">Metrics</TabsTrigger>
+              <TabsTrigger value="logs">Logs</TabsTrigger>
               <TabsTrigger value="settings">
                 Settings
               </TabsTrigger>
@@ -393,6 +395,16 @@ export default function DomainDetailPage() {
                 domainId={domainId}
                 metricsConfigured={Boolean(project?.metricsEndpointUrl)}
                 canEditProject={Boolean(permissions?.isProjectAdmin || permissions?.isOwner)}
+              />
+            </TabsContent>
+
+            {/* Logs Tab */}
+            <TabsContent value="logs">
+              <LogsTab
+                kind="domain"
+                projectId={projectId}
+                domainId={domainId}
+                isAdmin={Boolean(permissions?.isProjectAdmin || permissions?.isOwner)}
               />
             </TabsContent>
 

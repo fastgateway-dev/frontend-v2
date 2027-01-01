@@ -72,6 +72,16 @@ export interface Project {
   metricsTlsSkipVerify?: boolean;
   metricsCaCert?: string;
   metricsLabelFilters?: Record<string, string>;
+
+  // Access logs
+  logsType?: '' | 'loki' | 'victorialogs';
+  logsEndpointUrl?: string;
+  logsAuthType?: 'none' | 'bearer' | 'basic';
+  logsUsername?: string;
+  logsTlsSkipVerify?: boolean;
+  logsCaCert?: string;
+  logsTenant?: string;
+  logsLabelFilters?: Record<string, string>;
 }
 
 export interface MetricsPoint {
@@ -168,6 +178,18 @@ export interface UpdateProjectInput {
   metricsTlsSkipVerify?: boolean;
   metricsCaCert?: string;
   metricsLabelFilters?: Record<string, string>;
+
+  // Access logs
+  logsType?: '' | 'loki' | 'victorialogs';
+  logsEndpointUrl?: string;
+  logsAuthType?: 'none' | 'bearer' | 'basic';
+  logsUsername?: string;
+  logsTlsSkipVerify?: boolean;
+  logsCaCert?: string;
+  logsTenant?: string;
+  logsLabelFilters?: Record<string, string>;
+  logsPassword?: string;
+  logsToken?: string;
 }
 
 // Permission types (for team-project assignments)
