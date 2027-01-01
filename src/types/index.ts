@@ -644,6 +644,7 @@ export interface DomainMTLSConfig {
   caCerts?: MTLSCACert[];
   sanWhitelist?: MTLSSANEntry[];
   hashWhitelist?: string[];
+  acceptMLDSAClientCertificates?: boolean;
 }
 
 export interface UpdateDomainSettingsInput {
@@ -1485,6 +1486,7 @@ export interface ProjectCapabilities {
   corsOriginRegexAvailable?: boolean;
   udpClientIPRulesAvailable?: boolean;
   wasmVMSharingAvailable?: boolean;
+  mldsaCertificatesAvailable?: boolean;
   envoyGatewayVersionKnown?: boolean;
 }
 
@@ -2400,6 +2402,8 @@ export interface ManagedCertificate {
   subject?: string;
   uriSans?: string[];
   exportAvailable?: boolean;
+  keyAlgorithm?: string;
+  keySize?: number;
 }
 export interface ManagedCertificateStatus { status: ManagedCertStatus; message?: string; notAfter?: string; }
 export interface CertificateDistribution {
