@@ -4,6 +4,9 @@ import {
   buildTLSSettings,
   effectiveMtlsOptional,
   http3MTLSConflict,
+  mldsaSwitchControl,
+  mldsaSwitchPayload,
+  mldsaTLS12NoteShown,
   mtlsOptionalLocked,
   parseCurveList,
   unknownCurveHint,
@@ -140,5 +143,42 @@ describe('http3MTLSConflict', () => {
     [false, false, false],
   ])('http3 %s, mtls %s -> %s', (http3, mtls, expected) => {
     expect(http3MTLSConflict(http3, mtls)).toBe(expected);
+  });
+});
+
+describe('mldsaSwitchControl', () => {
+  const open = { available: true, note: null };
+  const closed = { available: false, note: 'Needs Envoy Gateway 1.10 or later.' };
+
+  it('is editable on an open gate without a custom list', () => {
+    expect(mldsaSwitchControl(open, false, undefined)).toBe('editable');
+    expect(mldsaSwitchControl(open, false, [])).toBe('editable');
+  });
+
+  it('defers to a custom signature algorithm list unless already stored', () => {
+    const custom = ['ecdsa_secp256r1_sha256'];
+    expect(mldsaSwitchControl(open, false, custom)).toBe('custom-sigalgs');
+    expect(mldsaSwitchControl(open, true, custom)).toBe('editable');
+  });
+
+  it('lets a stored value be cleared on a closed gate, and nothing else', () => {
+    expect(mldsaSwitchControl(closed, true, undefined)).toBe('clear-only');
+    expect(mldsaSwitchControl(closed, false, undefined)).toBe('disabled');
+  });
+});
+
+describe('mldsaSwitchPayload', () => {
+  it('is never true while mTLS is off', () => {
+    expect(mldsaSwitchPayload(false, true)).toBe(false);
+    expect(mldsaSwitchPayload(true, true)).toBe(true);
+    expect(mldsaSwitchPayload(true, false)).toBe(false);
+  });
+});
+
+describe('mldsaTLS12NoteShown', () => {
+  it('shows only when the switch is on and the maximum is TLS 1.2', () => {
+    expect(mldsaTLS12NoteShown(true, 'TLS1.2')).toBe(true);
+    expect(mldsaTLS12NoteShown(true, 'TLS1.3')).toBe(false);
+    expect(mldsaTLS12NoteShown(false, 'TLS1.2')).toBe(false);
   });
 });

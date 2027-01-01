@@ -17,12 +17,21 @@ import {
   buildTLSSettings,
   effectiveMtlsOptional,
   http3MTLSConflict,
+  mldsaSwitchControl,
+  mldsaSwitchPayload,
+  mldsaTLS12NoteShown,
   mtlsOptionalLocked,
   parseCurveList,
   unknownCurveHint,
 } from '@/lib/utils/domain-settings';
 import { featureGate, gatedControl } from '@/lib/utils/eg110-gates';
 import { useProjectCapabilities } from '@/hooks/useProjectCapabilities';
+import {
+  MLDSA_SWITCH_CUSTOM_SIGALGS,
+  MLDSA_SWITCH_HELP,
+  MLDSA_SWITCH_LABEL,
+  MLDSA_SWITCH_TLS12_NOTE,
+} from '@/lib/utils/key-spec';
 import { EG110GateNote } from '@/components/features/eg110-gate-note';
 import { DNSRecordFields } from '@/components/features/dns-record-fields';
 import { TlsSecretCombobox } from '@/components/features/tls-secret-combobox';
@@ -175,6 +184,7 @@ export default function DomainSettingsPage() {
   // mTLS state
   const [mtlsEnabled, setMtlsEnabled] = useState(false);
   const [mtlsOptional, setMtlsOptional] = useState(true);
+  const [mldsaClientCerts, setMldsaClientCerts] = useState(false);
   const [mtlsCACerts, setMtlsCACerts] = useState<MTLSCACert[]>([]);
   const [mtlsSanWhitelist, setMtlsSanWhitelist] = useState<MTLSSANEntry[]>([]);
   const [mtlsHashWhitelist, setMtlsHashWhitelist] = useState<string[]>([]);
@@ -561,12 +571,14 @@ export default function DomainSettingsPage() {
     if (mtls) {
       setMtlsEnabled(mtls.enabled ?? false);
       setMtlsOptional(mtls.optional ?? true);
+      setMldsaClientCerts(mtls.acceptMLDSAClientCertificates ?? false);
       setMtlsCACerts(mtls.caCerts ?? []);
       setMtlsSanWhitelist(mtls.sanWhitelist ?? []);
       setMtlsHashWhitelist(mtls.hashWhitelist ?? []);
     } else {
       setMtlsEnabled(false);
       setMtlsOptional(true);
+      setMldsaClientCerts(false);
       setMtlsCACerts([]);
       setMtlsSanWhitelist([]);
       setMtlsHashWhitelist([]);
@@ -863,6 +875,7 @@ export default function DomainSettingsPage() {
         caCerts: mtlsCACerts.length > 0 ? mtlsCACerts : undefined,
         sanWhitelist: mtlsSanWhitelist.length > 0 ? mtlsSanWhitelist : undefined,
         hashWhitelist: mtlsHashWhitelist.length > 0 ? mtlsHashWhitelist : undefined,
+        acceptMLDSAClientCertificates: mldsaSwitchPayload(mtlsEnabled, mldsaClientCerts) || undefined,
       };
     }
 
@@ -1088,6 +1101,13 @@ export default function DomainSettingsPage() {
   const mtlsOptionalShown = effectiveMtlsOptional(mtlsOptional, mtlsSanWhitelist, mtlsHashWhitelist);
   const curveHint = unknownCurveHint(parseCurveList(tlsCurves));
   const showHttp3MTLSWarning = http3MTLSConflict(http3Enabled, mtlsEnabled);
+  const mldsaGate = featureGate(capabilities, 'mldsaCertificates', fetchFailed);
+  const mldsaControl = mldsaSwitchControl(
+    mldsaGate,
+    domainSettings?.settings?.mtls?.acceptMLDSAClientCertificates === true,
+    storedSignatureAlgorithms
+  );
+  const mldsaSwitchEnabled = mldsaControl === 'editable' || (mldsaControl === 'clear-only' && mldsaClientCerts);
 
   // DNS hosted-zone picker: zones registered that cover this domain's
   // hostname, and the provider behind whichever zone is currently selected.
@@ -1701,7 +1721,7 @@ export default function DomainSettingsPage() {
                                   <p className="text-xs text-gray-500">Require client certificates for authentication</p>
                                 </div>
                                 <label className="relative inline-flex items-center cursor-pointer">
-                                  <input type="checkbox" className="sr-only peer" checked={mtlsEnabled} onChange={(e) => setMtlsEnabled(e.target.checked)} />
+                                  <input type="checkbox" aria-label="Enable mTLS" className="sr-only peer" checked={mtlsEnabled} onChange={(e) => setMtlsEnabled(e.target.checked)} />
                                   <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600"></div>
                                 </label>
                               </div>
@@ -1710,6 +1730,27 @@ export default function DomainSettingsPage() {
         
                               {mtlsEnabled && (
                                 <div className="space-y-4 border-t pt-4">
+                                  {/* ML-DSA client certificates */}
+                                  <div data-testid="mldsa-switch">
+                                    <div className="flex items-center justify-between gap-4">
+                                      <div>
+                                        <label htmlFor="mldsaClientCerts" className="font-medium text-sm">{MLDSA_SWITCH_LABEL}</label>
+                                        <p className="text-xs text-gray-500">{MLDSA_SWITCH_HELP}</p>
+                                      </div>
+                                      <label className={`relative inline-flex items-center flex-shrink-0 ${mldsaSwitchEnabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}>
+                                        <input type="checkbox" id="mldsaClientCerts" className="sr-only peer" checked={mldsaClientCerts} disabled={!mldsaSwitchEnabled} onChange={(e) => setMldsaClientCerts(e.target.checked)} />
+                                        <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600"></div>
+                                      </label>
+                                    </div>
+                                    <EG110GateNote gate={mldsaGate} />
+                                    {mldsaControl === 'custom-sigalgs' && (
+                                      <p className="text-xs text-gray-500">{MLDSA_SWITCH_CUSTOM_SIGALGS}</p>
+                                    )}
+                                    {mldsaTLS12NoteShown(mldsaClientCerts, tlsMaxVersion) && (
+                                      <p className="text-xs text-amber-600 mt-1">{MLDSA_SWITCH_TLS12_NOTE}</p>
+                                    )}
+                                  </div>
+
                                   {/* Certificate Validation Mode */}
                                   <div>
                                     <label className="block text-sm font-medium mb-2">Certificate Validation Mode</label>

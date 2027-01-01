@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import DomainSettingsPage from './page';
 
 const mockPush = jest.fn();
@@ -23,13 +23,22 @@ jest.mock('@/lib/api/ai', () => ({ aiApi: { getStatus: jest.fn().mockResolvedVal
 jest.mock('@/lib/api/dns-records', () => ({ dnsRecordsApi: { get: jest.fn().mockResolvedValue(null) } }));
 jest.mock('@/lib/api/dns-zones', () => ({ dnsZonesApi: { list: jest.fn().mockResolvedValue([]) } }));
 jest.mock('@/lib/api/dns-credentials', () => ({ dnsCredentialsApi: { list: jest.fn().mockResolvedValue([]) } }));
-import { domainsApi } from '@/lib/api';
+import { domainsApi, projectsApi } from '@/lib/api';
+import {
+  MLDSA_SWITCH_CUSTOM_SIGALGS,
+  MLDSA_SWITCH_HELP,
+  MLDSA_SWITCH_LABEL,
+  MLDSA_SWITCH_TLS12_NOTE,
+} from '@/lib/utils/key-spec';
+import { EG110_NOTE_NEEDS } from '@/lib/utils/eg110-gates';
 
 const NOTICE_HEADING = 'Settings saved. Check these warnings:';
 const DOMAIN_PATH = '/projects/p1/domains/d1';
 
 const updateSettings = domainsApi.updateSettings as jest.Mock;
 const getYamls = domainsApi.getYamls as jest.Mock;
+const getSettings = domainsApi.getSettings as jest.Mock;
+const getCapabilities = projectsApi.getCapabilities as jest.Mock;
 const scrollIntoView = jest.fn();
 
 beforeAll(() => {
@@ -45,6 +54,8 @@ beforeEach(() => {
   mockPush.mockClear();
   scrollIntoView.mockClear();
   updateSettings.mockReset();
+  getSettings.mockReset().mockResolvedValue(null);
+  getCapabilities.mockReset().mockResolvedValue({});
   getYamls.mockReset().mockResolvedValue({ clientTrafficPolicyYaml: 'ctp: before-save' });
 });
 
@@ -135,4 +146,119 @@ test('keeps the TLS 1.0/1.1 warning with its profile, above the curves field', a
   const warning = screen.getByText(/TLS 1\.0 and 1\.1 are deprecated/);
   const curves = screen.getByLabelText(/^ECDH curves/);
   expect(warning.compareDocumentPosition(curves) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+describe('ML-DSA client certificates switch', () => {
+  const openGate = { mldsaCertificatesAvailable: true, envoyGatewayVersionKnown: true };
+  const closedGate = { mldsaCertificatesAvailable: false, envoyGatewayVersionKnown: true };
+
+  const enableMTLS = () => screen.getByRole('checkbox', { name: 'Enable mTLS' });
+  const mldsaSwitch = () => screen.getByRole('checkbox', { name: MLDSA_SWITCH_LABEL });
+  const sentInput = () => updateSettings.mock.calls[0][2];
+  // Other gated fields show the same note, so look inside the switch's own block.
+  const findGateNote = () => within(screen.getByTestId('mldsa-switch')).findByText(EG110_NOTE_NEEDS);
+
+  async function renderWith(capabilities: object, settings: object | null = null) {
+    getCapabilities.mockResolvedValue(capabilities);
+    getSettings.mockResolvedValue(settings && { settings });
+    updateSettings.mockResolvedValue({});
+    await renderPage();
+  }
+
+  it('shows only while Enable mTLS is on', async () => {
+    await renderWith(openGate);
+    expect(screen.queryByText(MLDSA_SWITCH_LABEL)).not.toBeInTheDocument();
+
+    fireEvent.click(enableMTLS());
+
+    expect(mldsaSwitch()).not.toBeChecked();
+    expect(screen.getByText(MLDSA_SWITCH_HELP)).toBeInTheDocument();
+  });
+
+  it('sends the flag once turned on', async () => {
+    await renderWith(openGate);
+    fireEvent.click(enableMTLS());
+    await waitFor(() => expect(mldsaSwitch()).toBeEnabled());
+    fireEvent.click(mldsaSwitch());
+
+    await clickSave();
+
+    expect(sentInput().mtls.acceptMLDSAClientCertificates).toBe(true);
+  });
+
+  it('omits the flag when the switch is off', async () => {
+    await renderWith(openGate, { mtls: { enabled: true } });
+
+    await clickSave();
+
+    expect(sentInput().mtls.acceptMLDSAClientCertificates).toBeUndefined();
+  });
+
+  it('never sends true once mTLS is turned off', async () => {
+    await renderWith(openGate, {
+      mtls: {
+        enabled: true,
+        acceptMLDSAClientCertificates: true,
+        // Matchers keep the mtls block in the payload while mTLS is off.
+        sanWhitelist: [{ type: 'DNS', value: 'client.example.com' }],
+      },
+    });
+    fireEvent.click(enableMTLS());
+
+    await clickSave();
+
+    expect(sentInput().mtls.enabled).toBe(false);
+    expect(sentInput().mtls.acceptMLDSAClientCertificates).toBeUndefined();
+  });
+
+  it('is disabled with the gate note on a closed gate', async () => {
+    await renderWith(closedGate, { mtls: { enabled: true } });
+
+    expect(await findGateNote()).toBeInTheDocument();
+    expect(mldsaSwitch()).toBeDisabled();
+  });
+
+  it('sends an untouched stored value back on a closed gate', async () => {
+    await renderWith(closedGate, { mtls: { enabled: true, acceptMLDSAClientCertificates: true } });
+    await findGateNote();
+    expect(mldsaSwitch()).toBeChecked();
+
+    await clickSave();
+
+    expect(sentInput().mtls.acceptMLDSAClientCertificates).toBe(true);
+  });
+
+  it('lets a stored value be cleared, but not set again, on a closed gate', async () => {
+    await renderWith(closedGate, { mtls: { enabled: true, acceptMLDSAClientCertificates: true } });
+    await findGateNote();
+    expect(mldsaSwitch()).toBeEnabled();
+
+    fireEvent.click(mldsaSwitch());
+
+    expect(mldsaSwitch()).not.toBeChecked();
+    expect(mldsaSwitch()).toBeDisabled();
+    await clickSave();
+    expect(sentInput().mtls.acceptMLDSAClientCertificates).toBeUndefined();
+  });
+
+  it('is disabled by a custom signature algorithm list, which is still sent back', async () => {
+    const signatureAlgorithms = ['ecdsa_secp256r1_sha256'];
+    await renderWith(openGate, { mtls: { enabled: true }, tls: { signatureAlgorithms } });
+
+    expect(screen.getByText(MLDSA_SWITCH_CUSTOM_SIGALGS)).toBeInTheDocument();
+    expect(mldsaSwitch()).toBeDisabled();
+
+    await clickSave();
+
+    expect(sentInput().tls.signatureAlgorithms).toEqual(signatureAlgorithms);
+  });
+
+  it('notes that it has no effect with Max TLS 1.2', async () => {
+    await renderWith(openGate, {
+      mtls: { enabled: true, acceptMLDSAClientCertificates: true },
+      tls: { maxVersion: 'TLS1.2' },
+    });
+
+    expect(screen.getByText(MLDSA_SWITCH_TLS12_NOTE)).toBeInTheDocument();
+  });
 });
