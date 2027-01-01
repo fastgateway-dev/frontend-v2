@@ -1406,6 +1406,13 @@ export interface WafPolicy {
 
 export interface ProjectCapabilities {
   rateLimitAvailable: boolean;
+  // Optional: an older backend doesn't send these; a missing flag counts as false.
+  streamAvailable?: boolean;
+  healthCheckOptionsAvailable?: boolean;
+  retryAfterToggleAvailable?: boolean;
+  corsOriginRegexAvailable?: boolean;
+  udpClientIPRulesAvailable?: boolean;
+  envoyGatewayVersionKnown?: boolean;
 }
 
 // BTP Timeout types (BackendTrafficPolicy-level, works for both HTTP and gRPC)
