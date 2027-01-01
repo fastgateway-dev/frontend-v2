@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Plus, AlertTriangle, Info, X, Shield, Trash2, Upload, Sparkles, MessageSquare, Globe } from 'lucide-react';
@@ -12,7 +12,15 @@ import { dnsZonesApi } from '@/lib/api/dns-zones';
 import { dnsCredentialsApi } from '@/lib/api/dns-credentials';
 import { dnsRecordStatusBadge, matchingZonesFor } from '@/lib/utils/dns';
 import { domainNeedsTLSSecret } from '@/lib/utils/gateway-listeners';
-import { buildHeadersSettings, effectiveMtlsOptional, mtlsOptionalLocked } from '@/lib/utils/domain-settings';
+import {
+  buildHeadersSettings,
+  buildTLSSettings,
+  effectiveMtlsOptional,
+  http3MTLSConflict,
+  mtlsOptionalLocked,
+  parseCurveList,
+  unknownCurveHint,
+} from '@/lib/utils/domain-settings';
 import { featureGate, gatedControl } from '@/lib/utils/eg110-gates';
 import { useProjectCapabilities } from '@/hooks/useProjectCapabilities';
 import { EG110GateNote } from '@/components/features/eg110-gate-note';
@@ -65,6 +73,23 @@ const TLS_PROFILES: Record<TLSProfile, { label: string; description: string; min
   },
 };
 
+const ECDH_CURVES_HELP =
+  "Leave empty to use Envoy's default: X25519MLKEM768, X25519, P-256 on Envoy Gateway 1.10 (post-quantum), X25519, P-256 on 1.7–1.9. Applies to HTTPS over TCP. HTTP/3 ignores this list and uses Envoy's QUIC defaults, which include X25519MLKEM768 on Envoy Gateway 1.10.";
+
+const HTTP3_MTLS_WARNING =
+  "HTTP/3 stays off while mutual TLS is on. Envoy Gateway serves this domain over HTTP/1.1 and HTTP/2 only, and clients still need a certificate. On Envoy Gateway 1.7 this combination can't be saved.";
+
+function HTTP3MTLSWarning({ className = '' }: { className?: string }) {
+  return (
+    <div className={`p-3 bg-amber-50 border border-amber-200 rounded-lg ${className}`}>
+      <div className="flex items-start gap-2">
+        <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0 mt-0.5" />
+        <p className="text-xs text-amber-700">{HTTP3_MTLS_WARNING}</p>
+      </div>
+    </div>
+  );
+}
+
 export default function DomainSettingsPage() {
   const params = useParams();
   const router = useRouter();
@@ -77,6 +102,9 @@ export default function DomainSettingsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [saveWarnings, setSaveWarnings] = useState<string[]>([]);
+  const saveWarningsRef = useRef<HTMLDivElement>(null);
+  const settingsErrorRef = useRef<HTMLDivElement>(null);
   const [domainSettings, setDomainSettings] = useState<DomainSettings | null>(null);
 
   // TLS Certificate (domain-level Gateway listener secret) state.
@@ -141,6 +169,8 @@ export default function DomainSettingsPage() {
   const [tlsMinVersion, setTlsMinVersion] = useState('');
   const [tlsMaxVersion, setTlsMaxVersion] = useState('');
   const [tlsCiphers, setTlsCiphers] = useState('');
+  const [tlsCurves, setTlsCurves] = useState('');
+  const [storedSignatureAlgorithms, setStoredSignatureAlgorithms] = useState<string[] | undefined>(undefined);
 
   // mTLS state
   const [mtlsEnabled, setMtlsEnabled] = useState(false);
@@ -234,6 +264,19 @@ export default function DomainSettingsPage() {
   useEffect(() => {
     loadData();
   }, [projectId, domainId]);
+
+  // Save Settings is far below the notice, so bring the notice to the user.
+  useEffect(() => {
+    if (saveWarnings.length > 0) {
+      saveWarningsRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    }
+  }, [saveWarnings]);
+
+  useEffect(() => {
+    if (settingsError) {
+      settingsErrorRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    }
+  }, [settingsError]);
 
   // A certificate applies when a bound listener terminates TLS. Uses the
   // domain's template listeners; if the template could not be loaded, fall
@@ -502,11 +545,15 @@ export default function DomainSettingsPage() {
       setTlsMinVersion(tls.minVersion ?? '');
       setTlsMaxVersion(tls.maxVersion ?? '');
       setTlsCiphers(tls.ciphers?.join(', ') ?? '');
+      setTlsCurves(tls.ecdhCurves?.join(', ') ?? '');
+      setStoredSignatureAlgorithms(tls.signatureAlgorithms);
     } else {
       setTlsProfile('custom');
       setTlsMinVersion('');
       setTlsMaxVersion('');
       setTlsCiphers('');
+      setTlsCurves('');
+      setStoredSignatureAlgorithms(undefined);
     }
 
     // mTLS
@@ -798,12 +845,15 @@ export default function DomainSettingsPage() {
       input.http3 = { enabled: true };
     }
 
-    if (tlsMinVersion || tlsMaxVersion || tlsCiphers) {
-      input.tls = {
-        minVersion: tlsMinVersion || undefined,
-        maxVersion: tlsMaxVersion || undefined,
-        ciphers: tlsCiphers ? tlsCiphers.split(',').map(c => c.trim()).filter(Boolean) : undefined,
-      };
+    const tls = buildTLSSettings({
+      minVersion: tlsMinVersion,
+      maxVersion: tlsMaxVersion,
+      ciphersText: tlsCiphers,
+      curvesText: tlsCurves,
+      storedSignatureAlgorithms,
+    });
+    if (tls) {
+      input.tls = tls;
     }
 
     if (mtlsEnabled || mtlsSanWhitelist.length > 0 || mtlsHashWhitelist.length > 0) {
@@ -934,10 +984,26 @@ export default function DomainSettingsPage() {
   const handleSaveSettings = async () => {
     setIsSavingSettings(true);
     setSettingsError(null);
+    setSaveWarnings([]);
     try {
       const input = buildSettingsInput();
-      await domainsApi.updateSettings(projectId, domainId, input);
-      router.push(`/projects/${projectId}/domains/${domainId}`);
+      const response = await domainsApi.updateSettings(projectId, domainId, input);
+      if (response?.warnings?.length) {
+        setSaveWarnings(response.warnings);
+        // The page stays open, so the manifests must catch up with the save.
+        const yamls = await domainsApi.getYamls(projectId, domainId).catch(() => null);
+        if (yamls) {
+          setGatewayYaml(yamls.gatewayYaml || '');
+          setClientTrafficPolicyYaml(yamls.clientTrafficPolicyYaml || '');
+          setBackendTrafficPolicyYaml(yamls.backendTrafficPolicyYaml || '');
+          setEnvoyExtensionPolicyYaml(yamls.envoyExtensionPolicyYaml || '');
+        }
+        setProposedClientTrafficPolicyYaml('');
+        setProposedBackendTrafficPolicyYaml('');
+        setProposedEnvoyExtensionPolicyYaml('');
+      } else {
+        router.push(`/projects/${projectId}/domains/${domainId}`);
+      }
     } catch (error: unknown) {
       const err = error as { response?: { data?: { error?: string } } };
       setSettingsError(err.response?.data?.error || 'Failed to update domain settings');
@@ -1020,6 +1086,8 @@ export default function DomainSettingsPage() {
   const retryControl = gatedControl(retryGate, disableRetryAfter);
   const mtlsLocked = mtlsOptionalLocked(mtlsSanWhitelist, mtlsHashWhitelist);
   const mtlsOptionalShown = effectiveMtlsOptional(mtlsOptional, mtlsSanWhitelist, mtlsHashWhitelist);
+  const curveHint = unknownCurveHint(parseCurveList(tlsCurves));
+  const showHttp3MTLSWarning = http3MTLSConflict(http3Enabled, mtlsEnabled);
 
   // DNS hosted-zone picker: zones registered that cover this domain's
   // hostname, and the provider behind whichever zone is currently selected.
@@ -1079,8 +1147,22 @@ export default function DomainSettingsPage() {
 
             {/* Settings Tab */}
             <TabsContent value="settings">
+              {saveWarnings.length > 0 && (
+                <div ref={saveWarningsRef} role="status" className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-md text-amber-800 text-sm">
+                  <p className="font-medium">Settings saved. Check these warnings:</p>
+                  <ul className="list-disc pl-5 mt-1">
+                    {saveWarnings.map((warning, index) => (
+                      <li key={index}>{warning}</li>
+                    ))}
+                  </ul>
+                  <Link href={`/projects/${projectId}/domains/${domainId}`} className="inline-block mt-2 font-medium underline">
+                    Back to domain
+                  </Link>
+                </div>
+              )}
+
               {settingsError && (
-                <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-md text-red-700 text-sm">
+                <div ref={settingsErrorRef} className="mb-4 p-3 bg-red-50 border border-red-200 rounded-md text-red-700 text-sm">
                   {settingsError}
                 </div>
               )}
@@ -1524,6 +1606,7 @@ export default function DomainSettingsPage() {
                                   </div>
                                 </div>
                               )}
+                              {showHttp3MTLSWarning && <HTTP3MTLSWarning className="ml-7 mt-3" />}
                             </div>
                           </AccordionContent>
                         </AccordionItem>
@@ -1558,6 +1641,13 @@ export default function DomainSettingsPage() {
                                   </div>
                                 </div>
                               )}
+        
+                              <div className="p-3 rounded-lg">
+                                <label htmlFor="tlsCurves" className="block text-xs font-medium text-gray-600 mb-1">ECDH curves (comma-separated, in order of preference)</label>
+                                <input type="text" id="tlsCurves" className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm" placeholder="X25519MLKEM768, X25519, P-256" value={tlsCurves} onChange={(e) => setTlsCurves(e.target.value)} />
+                                <p className="text-xs text-gray-500 mt-1">{ECDH_CURVES_HELP}</p>
+                                {curveHint && <p className="text-xs text-amber-600 mt-1">{curveHint}</p>}
+                              </div>
         
                               {tlsProfile === 'custom' && (
                                 <div className="p-3 rounded-lg space-y-4">
@@ -1615,6 +1705,8 @@ export default function DomainSettingsPage() {
                                   <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600"></div>
                                 </label>
                               </div>
+        
+                              {showHttp3MTLSWarning && <HTTP3MTLSWarning />}
         
                               {mtlsEnabled && (
                                 <div className="space-y-4 border-t pt-4">

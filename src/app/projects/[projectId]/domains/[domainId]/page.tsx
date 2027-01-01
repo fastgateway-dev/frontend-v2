@@ -617,6 +617,16 @@ export default function DomainDetailPage() {
                                           </div>
                                         </div>
                                       )}
+                                      {tls.ecdhCurves && tls.ecdhCurves.length > 0 && (
+                                        <div className="mt-2">
+                                          <span className="text-sm text-gray-500">ECDH curves:</span>
+                                          <div className="mt-1 flex flex-wrap gap-1">
+                                            {tls.ecdhCurves.map((c, i) => (
+                                              <Badge key={i} variant="default" className="text-xs">{c}</Badge>
+                                            ))}
+                                          </div>
+                                        </div>
+                                      )}
                                     </div>
                                   ) : (
                                     <p className="text-sm text-gray-400">Not configured (using defaults)</p>

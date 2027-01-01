@@ -1,5 +1,5 @@
 import apiClient from './client';
-import type { Domain, CreateDomainInput, PaginatedResponse, DomainSettings, UpdateDomainSettingsInput, AIReviewResult, ListTLSSecretsResponse } from '@/types';
+import type { Domain, CreateDomainInput, PaginatedResponse, DomainSettings, UpdateDomainSettingsInput, UpdateDomainSettingsResponse, AIReviewResult, ListTLSSecretsResponse } from '@/types';
 
 export interface DomainYAMLs {
   gatewayYaml: string;
@@ -75,8 +75,8 @@ export const domainsApi = {
     projectId: string,
     domainId: string,
     data: UpdateDomainSettingsInput
-  ): Promise<DomainSettings | null> => {
-    const response = await apiClient.put<DomainSettings | null>(
+  ): Promise<UpdateDomainSettingsResponse | null> => {
+    const response = await apiClient.put<UpdateDomainSettingsResponse | null>(
       `/projects/${projectId}/domains/${domainId}/settings`,
       data
     );
