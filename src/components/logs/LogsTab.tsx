@@ -112,7 +112,11 @@ export function LogsTab({ kind, projectId, domainId, routeId, isAdmin }: LogsTab
       try {
         const res = await logsApi.get(projectId, { kind, id: targetId }, { ...query, cursor }, controller.signal);
         if (controller.signal.aborted) return;
-        setPage((prev) => (cursor && prev ? { ...res, entries: [...prev.entries, ...res.entries] } : res));
+        setPage((prev) => (cursor && prev ? {
+                ...res,
+                entries: [...prev.entries, ...res.entries],
+                entriesSkipped: prev.entriesSkipped || res.entriesSkipped,
+              } : res));
         if (!cursor) {
           setLoadedAt(new Date());
           setOpen(new Set());
@@ -297,6 +301,13 @@ export function LogsTab({ kind, projectId, domainId, routeId, isAdmin }: LogsTab
             </tbody>
           </table>
         </div>
+      )}
+
+      {page?.entriesSkipped && (
+        <p className="text-sm text-amber-700">
+          Some requests may be missing here: too many have exactly the same time in the log system. Filters or a log collector
+          that keeps fractions of a second help.
+        </p>
       )}
 
       {page?.nextCursor && (

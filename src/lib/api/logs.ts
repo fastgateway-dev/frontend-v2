@@ -26,6 +26,8 @@ export interface LogsPage {
   entries: LogEntry[];
   nextCursor?: string;
   valuesHidden: boolean;
+  /** More requests shared one timestamp than can be told apart. */
+  entriesSkipped?: boolean;
   setupIssue?: LogsSetupIssue;
 }
 

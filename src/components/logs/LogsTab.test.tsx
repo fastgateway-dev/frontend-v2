@@ -86,6 +86,16 @@ test('Load older adds to the list', async () => {
   expect(screen.queryByRole('button', { name: 'Load older' })).not.toBeInTheDocument();
 });
 
+test('says when requests may be missing, also after loading older ones', async () => {
+  get.mockResolvedValueOnce(page({ nextCursor: 'c1', entriesSkipped: true }));
+  show();
+  expect(await screen.findByText(/some requests may be missing/i)).toBeInTheDocument();
+  get.mockResolvedValueOnce(page({ entries: [entry({ path: '/older' })] }));
+  await userEvent.click(screen.getByRole('button', { name: 'Load older' }));
+  await screen.findByText('/older');
+  expect(screen.getByText(/some requests may be missing/i)).toBeInTheDocument();
+});
+
 test('only admins can show values, and hiding removes them at once', async () => {
   const { unmount } = show({ isAdmin: false });
   await screen.findByText('No healthy backend');
