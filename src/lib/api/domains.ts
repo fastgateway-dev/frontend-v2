@@ -1,5 +1,5 @@
 import apiClient from './client';
-import type { Domain, CreateDomainInput, PaginatedResponse, DomainSettings, UpdateDomainSettingsInput, UpdateDomainSettingsResponse, AIReviewResult, ListTLSSecretsResponse } from '@/types';
+import type { Domain, DomainEntrypoint, CreateDomainInput, PaginatedResponse, DomainSettings, UpdateDomainSettingsInput, UpdateDomainSettingsResponse, AIReviewResult, ListTLSSecretsResponse } from '@/types';
 
 export interface DomainYAMLs {
   gatewayYaml: string;
@@ -111,6 +111,14 @@ export const domainsApi = {
   getYamls: async (projectId: string, domainId: string): Promise<DomainYAMLs> => {
     const response = await apiClient.get<DomainYAMLs>(
       `/projects/${projectId}/domains/${domainId}/yamls`
+    );
+    return response.data;
+  },
+
+  // Entry point (DNS target) for a domain
+  getEntrypoint: async (projectId: string, domainId: string): Promise<DomainEntrypoint> => {
+    const response = await apiClient.get<DomainEntrypoint>(
+      `/projects/${projectId}/domains/${domainId}/entrypoint`
     );
     return response.data;
   },
