@@ -27,6 +27,7 @@ export {
   setAccessToken,
   getAccessToken,
   clearTokens,
+  watchSession,
   refreshSession,
   exchangeProxyJwt,
   authorizedFetch,

@@ -1,12 +1,13 @@
 'use client';
 
 import { useState, useEffect, Suspense } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import Image from 'next/image';
 import { useForm } from 'react-hook-form';
 import { useAuthStore } from '@/stores/auth';
 import { Button, Input, Card, CardContent } from '@/components/ui';
 import { ssoApi } from '@/lib/api/sso';
+import { loadPage } from '@/lib/utils/load-page';
 import type { SSOPublicConfig } from '@/types';
 
 interface LoginForm {
@@ -15,7 +16,6 @@ interface LoginForm {
 }
 
 function LoginContent() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const { login } = useAuthStore();
   const [error, setError] = useState<string | null>(null);
@@ -37,10 +37,9 @@ function LoginContent() {
 
     try {
       await login(data.username, data.password);
-      router.push('/projects');
+      loadPage('/projects');
     } catch (err) {
       setError('Invalid username or password');
-    } finally {
       setIsLoading(false);
     }
   };

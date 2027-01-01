@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/stores/auth';
+import { loadPage } from '@/lib/utils/load-page';
 import { authApi } from '@/lib/api/auth';
 import { globalTeamsApi, projectsApi, permissionsApi } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -179,7 +180,7 @@ function SecurityTab() {
       setConfirmPassword('');
       if (signedOut) {
         // A full page load, so nothing of the ended session stays in memory.
-        window.location.href = '/login?passwordChanged=1';
+        loadPage('/login?passwordChanged=1');
         return;
       }
       setSuccess(true);

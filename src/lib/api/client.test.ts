@@ -630,6 +630,72 @@ describe('api client tokens', () => {
       });
     });
 
+    // The exchange signs someone in, so an older refresh must not undo it.
+    it.each([
+      ['is refused', httpError(401)],
+      ['is unavailable', httpError(503)],
+    ])('keeps the token of an exchange when an older refresh %s', async (_label, failure) => {
+      const client = loadClient();
+      const location = stubLocation('/projects');
+      client.setAccessToken(A);
+      const sends = serveAxios(client, []);
+      let failRefresh!: (error: AxiosError) => void;
+      postSpy.mockImplementation((url: string) =>
+        url.endsWith('/proxy-jwt')
+          ? Promise.resolve({ data: { accessToken: A2 } })
+          : new Promise((_resolve, reject) => {
+              failRefresh = reject;
+            })
+      );
+      const request = expect(client.default.get('/projects')).rejects.toMatchObject(is401);
+      await settle();
+
+      await expect(client.exchangeProxyJwt()).resolves.toEqual({ status: 'ok', accessToken: A2 });
+      failRefresh(failure);
+      await request;
+
+      expect(client.getAccessToken()).toBe(A2);
+      expect(location.href).toBe('/projects');
+      expect(sends).toEqual([`Bearer ${A}`]);
+    });
+
+    describe('watchSession', () => {
+      const exchange = async (client: Client, token: string, name: 'refreshSession' | 'exchangeProxyJwt') => {
+        postSpy.mockResolvedValue({ data: { accessToken: token } });
+        await client[name]();
+      };
+
+      it.each([
+        ['a sign-in', (client: Client) => client.setAccessToken(B)],
+        ['a sign-out', (client: Client) => client.clearTokens()],
+        ["an exchange of the proxy's JWT", (client: Client) => exchange(client, A2, 'exchangeProxyJwt')],
+        ['a refresh that gives someone else, on the login page', (client: Client) => {
+          stubLocation('/login');
+          return exchange(client, B, 'refreshSession');
+        }],
+      ] as [string, (client: Client) => void | Promise<void>][])('sees %s', async (_label, change) => {
+        const client = loadClient();
+        client.setAccessToken(A);
+        const isCurrent = client.watchSession();
+        expect(isCurrent()).toBe(true);
+
+        await change(client);
+
+        expect(isCurrent()).toBe(false);
+        expect(client.watchSession()()).toBe(true);
+      });
+
+      it('sees no change in a refresh for the same person', async () => {
+        const client = loadClient();
+        client.setAccessToken(A);
+        const isCurrent = client.watchSession();
+
+        await exchange(client, A2, 'refreshSession');
+
+        expect(isCurrent()).toBe(true);
+      });
+    });
+
     describe('a refresh that finishes after the session changed', () => {
       // Each starts a save by A whose 401 is waiting for a refresh.
       async function savingAsA() {

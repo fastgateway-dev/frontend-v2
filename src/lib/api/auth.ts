@@ -1,4 +1,4 @@
-import apiClient, { setAccessToken, clearTokens } from './client';
+import apiClient, { setAccessToken, getAccessToken, clearTokens, watchSession } from './client';
 import type { LoginRequest, LoginResponse, User, ApiToken, ApiTokenCapabilities, ChangePasswordRequest } from '@/types';
 
 export const authApi = {
@@ -47,9 +47,14 @@ export const authApi = {
   // Ends every other session of the user. This one continues with the new
   // access token in the response (and a rotated refresh cookie), unless the
   // request had no valid refresh cookie: then the answer is 204, this session
-  // has ended too, and the person must sign in again.
+  // has ended too, and the person must sign in again. An answer that comes after
+  // another sign-in or sign-out leaves the token alone.
   changePassword: async (data: ChangePasswordRequest): Promise<{ signedOut: boolean }> => {
+    const isCurrent = watchSession();
     const response = await apiClient.put<{ accessToken: string }>('/auth/password', data);
+    if (!isCurrent()) {
+      return { signedOut: getAccessToken() === null };
+    }
     if (response.status === 204) {
       clearTokens();
       return { signedOut: true };

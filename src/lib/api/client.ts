@@ -1,4 +1,5 @@
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from 'axios';
+import { loadPage } from '@/lib/utils/load-page';
 
 // Requests go to the same origin; the Next.js route at app/api/v1/[...path]
 // forwards them to the backend.
@@ -68,7 +69,7 @@ const isLoginPage = () => typeof window !== 'undefined' && window.location.pathn
  */
 const leaveFor = (path: string) => {
   if (typeof window !== 'undefined' && !isLoginPage()) {
-    window.location.href = path;
+    loadPage(path);
   }
 };
 
@@ -100,6 +101,16 @@ export const clearTokens = () => {
 };
 
 /**
+ * Remembers the session there is now. The function it returns tells whether
+ * the page still has that session: no sign-in or sign-out since. A refresh for
+ * the same person is no change.
+ */
+export const watchSession = (): (() => boolean) => {
+  const started = generation;
+  return () => generation === started;
+};
+
+/**
  * The outcome of asking the backend for a session. `unavailable` means it
  * could not be checked right now: the session may still be valid, so it must
  * not be treated as signed out.
@@ -124,14 +135,18 @@ const currentSession = (): SessionResult => {
   return person ? SESSION_UNAVAILABLE : { status: 'signed_out' };
 };
 
-/** Makes `token`, which the backend just issued, the page's token. */
-const acceptToken = (token: string): SessionResult => {
+/**
+ * Makes `token`, which the backend just issued, the page's token. It starts a
+ * new session when it comes from a sign-in or is for someone else.
+ */
+const acceptToken = (token: string, isSignIn: boolean): SessionResult => {
   const userId = userIdOf(token);
   const changed = Boolean(person) && userId !== person;
   // The login pages show nobody's data, so there a new person can take over.
   if (userId && (!changed || isLoginPage())) {
     accessToken = token;
     person = userId;
+    if (isSignIn || changed) generation += 1;
     return { status: 'ok', accessToken: token };
   }
   accessToken = null;
@@ -151,6 +166,7 @@ const acceptToken = (token: string): SessionResult => {
  */
 const requestSession = async (
   url: string,
+  isSignIn: boolean,
   onHttpError: (status: number, body: unknown) => SessionResult
 ): Promise<SessionResult> => {
   const started = generation;
@@ -170,7 +186,7 @@ const requestSession = async (
     return currentSession();
   }
   if (typeof token === 'string' && token) {
-    return acceptToken(token);
+    return acceptToken(token, isSignIn);
   }
   accessToken = null;
   return failure;
@@ -200,7 +216,7 @@ const shareInFlight = (request: () => Promise<SessionResult>) => {
 
 /** Exchanges the refresh cookie for a new access token. Never rejects. */
 export const refreshSession = shareInFlight(() =>
-  requestSession('/api/v1/auth/refresh', (status) =>
+  requestSession('/api/v1/auth/refresh', false, (status) =>
     status === 401 ? { status: 'signed_out' } : SESSION_UNAVAILABLE
   )
 );
@@ -216,7 +232,7 @@ const errorText = (body: unknown): string | undefined => {
  * repeat the failed request as a different person. Never rejects.
  */
 export const exchangeProxyJwt = shareInFlight(() =>
-  requestSession('/api/v1/auth/proxy-jwt', (status, body) => {
+  requestSession('/api/v1/auth/proxy-jwt', true, (status, body) => {
     if (status === 401) return { status: 'signed_out' };
     if (status === 403) {
       return { status: 'denied', reason: errorText(body) ?? 'You are not allowed to sign in.' };

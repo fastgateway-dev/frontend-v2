@@ -48,4 +48,44 @@ describe('authApi.changePassword', () => {
 
     expect(getAccessToken()).toBe(before);
   });
+
+  describe('answered after the session changed', () => {
+    const newer = tokenOf('b', 1);
+
+    // Starts a password change whose answer comes when the test says so.
+    async function changing() {
+      let respond!: (status: number, data: unknown) => void;
+      apiClient.defaults.adapter = (config: InternalAxiosRequestConfig) =>
+        new Promise((resolve) => {
+          respond = (status, data) => resolve({ data, status, statusText: '', headers: {}, config });
+        });
+      const changed = authApi.changePassword(input);
+      await new Promise((resolve) => setTimeout(resolve));
+      return { changed, respond };
+    }
+
+    it.each([
+      [200, { accessToken: after }],
+      [204, ''],
+    ])('leaves a newer session alone on %i', async (status, data) => {
+      const { changed, respond } = await changing();
+      setAccessToken(newer);
+      respond(status, data);
+
+      await expect(changed).resolves.toEqual({ signedOut: false });
+      expect(getAccessToken()).toBe(newer);
+    });
+
+    it.each([
+      [200, { accessToken: after }],
+      [204, ''],
+    ])('puts no token back after a sign-out on %i', async (status, data) => {
+      const { changed, respond } = await changing();
+      clearTokens();
+      respond(status, data);
+
+      await expect(changed).resolves.toEqual({ signedOut: true });
+      expect(getAccessToken()).toBeNull();
+    });
+  });
 });
