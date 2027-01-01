@@ -3,6 +3,7 @@
 import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { refreshSession } from '@/lib/api/client';
+import { clearSignedOut } from '@/lib/utils/signed-out-flag';
 
 function CallbackContent() {
   const router = useRouter();
@@ -26,6 +27,7 @@ function CallbackContent() {
         setError('Sign-in did not complete. Please try again.');
         return;
       }
+      clearSignedOut();
       router.push('/projects');
     });
     return () => {

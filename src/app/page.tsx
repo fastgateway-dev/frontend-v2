@@ -2,29 +2,23 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { useAuthStore } from '@/stores/auth';
+import { AuthGuard } from '@/components/features/auth-guard';
+import { CheckingSignIn } from '@/components/features/sign-in-check';
+
+function OpenProjects() {
+  const router = useRouter();
+
+  useEffect(() => {
+    router.replace('/projects');
+  }, [router]);
+
+  return <CheckingSignIn />;
+}
 
 export default function HomePage() {
-  const router = useRouter();
-  const { isAuthenticated, isLoading, checkAuth } = useAuthStore();
-
-  useEffect(() => {
-    checkAuth();
-  }, [checkAuth]);
-
-  useEffect(() => {
-    if (!isLoading) {
-      if (isAuthenticated) {
-        router.push('/projects');
-      } else {
-        router.push('/login');
-      }
-    }
-  }, [isAuthenticated, isLoading, router]);
-
   return (
-    <div className="min-h-screen flex items-center justify-center">
-      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-500" />
-    </div>
+    <AuthGuard>
+      <OpenProjects />
+    </AuthGuard>
   );
 }

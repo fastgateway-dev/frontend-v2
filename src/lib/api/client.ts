@@ -277,10 +277,10 @@ export const authorizedFetch = async (input: string, init: RequestInit = {}): Pr
   return session.status === 'ok' && generation === started && isStillFor(owner) ? send() : response;
 };
 
-// Endpoints that start a session, so they take no access token. Their 401
-// means "wrong credentials" or "no session", not "token expired": refreshing
-// and retrying them would loop or hide the real error.
-const NO_TOKEN_PATHS = ['/auth/login', '/auth/refresh', '/auth/proxy-jwt'];
+// Endpoints for people who aren't signed in yet, so they take no access token.
+// Their 401 means "wrong credentials" or "no session", not "token expired":
+// refreshing and retrying them would loop or hide the real error.
+const NO_TOKEN_PATHS = ['/auth/login', '/auth/refresh', '/auth/proxy-jwt', '/auth/sso/config'];
 
 type OwnedRequestConfig = InternalAxiosRequestConfig & { _owner?: Owner; _retry?: boolean };
 

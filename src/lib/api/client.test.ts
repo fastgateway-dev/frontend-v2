@@ -307,6 +307,18 @@ describe('api client tokens', () => {
     expect(postSpy).not.toHaveBeenCalled();
   });
 
+  // The sign-in page reads it before anyone is signed in.
+  it('neither refreshes nor leaves the page on a 401 for the public sign-in config', async () => {
+    const client = loadClient();
+    const location = stubLocation('/projects/p1/domains');
+    client.default.defaults.adapter = (config) => respond(config, 401, {});
+
+    await expect(client.default.get('/auth/sso/config')).rejects.toBeInstanceOf(AxiosError);
+
+    expect(postSpy).not.toHaveBeenCalled();
+    expect(location.href).toBe('/projects/p1/domains');
+  });
+
   it('loads where the browser blocks storage', () => {
     jest.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
       throw new DOMException('denied', 'SecurityError');

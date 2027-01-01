@@ -158,6 +158,9 @@ import { Button, Card, CardContent, Badge, Modal, Input, Select } from '@/compon
 - No token is stored in the browser's storage. `src/lib/api/client.ts` keeps the access token in memory; the refresh token is an HttpOnly cookie that scripts can't read
 - A request is sent only for the person who was signed in when it was made. If another tab signs in as someone else, the app reloads
 - `AuthGuard` component protects routes requiring authentication
+- On a page load, `checkAuth` refreshes the session. Only when there is none does it try the JWT of an access proxy, if that is turned on and the person did not sign out (`src/lib/utils/signed-out-flag.ts`). Never try that JWT after a 401 in the middle of work
+- `unavailable` in the store means the session could not be checked. It may still be valid, so don't treat it as signed out
+- After a password sign-in or a sign-out, leave with `loadPage` (`src/lib/utils/load-page.ts`), so nothing of the earlier person stays in memory
 - Auth state managed by Zustand store in `src/stores/auth.ts`
 - Token refresh handled automatically by axios interceptor
 

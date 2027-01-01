@@ -2078,6 +2078,8 @@ export interface SSOPublicConfig {
   providerName: string;
   forceSSO: boolean;
   allowedDomains?: string[];
+  /** Whether an access proxy's JWT can sign people in. */
+  proxyJwtEnabled: boolean;
 }
 
 export interface SSOConfig {

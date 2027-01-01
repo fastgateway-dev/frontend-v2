@@ -1,13 +1,16 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useState, useEffect, useRef, Suspense } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Image from 'next/image';
 import { useForm } from 'react-hook-form';
-import { useAuthStore } from '@/stores/auth';
+import { CANT_CHECK_SIGN_IN, useAuthStore } from '@/stores/auth';
 import { Button, Input, Card, CardContent } from '@/components/ui';
-import { ssoApi } from '@/lib/api/sso';
+import { CheckingSignIn } from '@/components/features/sign-in-check';
+import { ssoApi } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
+import { pathAfterSignIn } from '@/lib/utils/login-path';
+import { isSignedOut } from '@/lib/utils/signed-out-flag';
 import type { SSOPublicConfig } from '@/types';
 
 interface LoginForm {
@@ -16,37 +19,82 @@ interface LoginForm {
 }
 
 function LoginContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
-  const { login } = useAuthStore();
+  const { isAuthenticated, isLoading, unavailable, signInError, login, checkAuth, signInAgain } = useAuthStore();
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [ssoConfig, setSSOConfig] = useState<SSOPublicConfig | null>(null);
+  // Whether the person had signed out when the page opened. null until the
+  // browser's storage has been read, which the server can't do.
+  const [signedOut, setSignedOut] = useState<boolean | null>(null);
+  // The automatic sign-in, when the person asks for it with a button.
+  const [request, setRequest] = useState<'none' | 'running' | 'done'>('none');
+  const notice = useRef<HTMLDivElement>(null);
 
   const ssoError = searchParams?.get('error');
   const passwordChanged = searchParams?.get('passwordChanged') === '1';
+  const nextPath = pathAfterSignIn(searchParams?.get('next'));
+
+  // After a sign-out or a password change, nothing happens by itself.
+  const mayCheck = signedOut === false && !passwordChanged;
+  const mayLeave = mayCheck || request !== 'none';
 
   const { register, handleSubmit, formState: { errors } } = useForm<LoginForm>();
 
   useEffect(() => {
+    setSignedOut(isSignedOut());
     ssoApi.getPublicConfig().then(setSSOConfig).catch(() => {});
   }, []);
 
+  // isLoading is true only until the first check of this page load. When a
+  // guard's check has sent the person here, it is not repeated.
+  useEffect(() => {
+    if (mayCheck && isLoading) {
+      checkAuth();
+    }
+  }, [mayCheck, isLoading, checkAuth]);
+
+  useEffect(() => {
+    if (mayLeave && isAuthenticated) {
+      router.replace(nextPath);
+    }
+  }, [mayLeave, isAuthenticated, nextPath, router]);
+
+  // Still here after asking, so have screen readers read what the page says now.
+  useEffect(() => {
+    if (request === 'done') notice.current?.focus();
+  }, [request]);
+
+  const ask = async (signIn: () => Promise<void>) => {
+    setRequest('running');
+    await signIn();
+    setRequest('done');
+  };
+
   const onSubmit = async (data: LoginForm) => {
     setError(null);
-    setIsLoading(true);
+    setIsSubmitting(true);
 
     try {
       await login(data.username, data.password);
-      loadPage('/projects');
+      loadPage(nextPath);
     } catch (err) {
       setError('Invalid username or password');
-      setIsLoading(false);
+      setIsSubmitting(false);
     }
   };
 
   const handleSSOLogin = () => {
     window.location.href = ssoApi.getAuthorizeUrl();
   };
+
+  if (signedOut === null || (mayCheck && isLoading) || (mayLeave && isAuthenticated)) {
+    return <CheckingSignIn />;
+  }
+
+  const problem = signInError ?? (unavailable ? CANT_CHECK_SIGN_IN : null);
+  const askButton = { type: 'button', className: 'mt-3 w-full', isLoading: request === 'running', disabled: isSubmitting } as const;
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
@@ -70,6 +118,38 @@ function LoginContent() {
               <div className="mb-4 p-3 bg-green-50 border border-green-200 rounded-lg text-green-700 text-sm">
                 Your password was changed. Sign in again with the new password.
               </div>
+            )}
+
+            {problem ? (
+              <div className="mb-6">
+                <div
+                  ref={notice}
+                  tabIndex={-1}
+                  role="alert"
+                  className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm focus:outline-none"
+                >
+                  <h2 className="font-medium break-words">{problem}</h2>
+                </div>
+                <Button {...askButton} onClick={() => ask(checkAuth)}>
+                  Try again
+                </Button>
+              </div>
+            ) : (
+              (signedOut || passwordChanged || request !== 'none') && (
+                <div className="mb-6">
+                  <div ref={notice} tabIndex={-1} className="text-center focus:outline-none">
+                    {signedOut && <h2 className="text-lg font-semibold text-gray-900">{"You're signed out"}</h2>}
+                    {request === 'done' && (
+                      <p className="mt-2 text-sm text-gray-600">{"That didn't sign you in. Use another way below."}</p>
+                    )}
+                  </div>
+                  {ssoConfig?.proxyJwtEnabled && (
+                    <Button {...askButton} onClick={() => ask(signInAgain)}>
+                      Sign in again
+                    </Button>
+                  )}
+                </div>
+              )
             )}
 
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
@@ -96,7 +176,12 @@ function LoginContent() {
                 error={errors.password?.message}
               />
 
-              <Button type="submit" className="w-full" isLoading={isLoading}>
+              <Button
+                type="submit"
+                className="w-full"
+                isLoading={isSubmitting}
+                disabled={request === 'running'}
+              >
                 Sign In
               </Button>
             </form>
@@ -136,11 +221,7 @@ function LoginContent() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600" />
-      </div>
-    }>
+    <Suspense fallback={<CheckingSignIn />}>
       <LoginContent />
     </Suspense>
   );
