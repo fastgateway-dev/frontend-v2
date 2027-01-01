@@ -1,5 +1,6 @@
 import { hasCertPerm, validateCreateCertificate, certStatusBadge } from './certificates';
-import type { ProjectPermissions } from '@/types';
+import { MLDSA_ACME_HINT } from './key-spec';
+import type { CreateCertificateInput, ProjectPermissions } from '@/types';
 
 const perms = (over: Partial<ProjectPermissions>): ProjectPermissions => ({
   canManageDomainTemplates: false, canManageDomains: false, canManageTeams: false,
@@ -32,4 +33,13 @@ test('validateCreateCertificate: name and issuer required', () => {
 });
 test('certStatusBadge maps every status to a variant', () => {
   (['pending','issuing','ready','error'] as const).forEach(s => expect(certStatusBadge(s).label).toBeTruthy());
+});
+test('validateCreateCertificate: ML-DSA needs a self-signed CA issuer', () => {
+  const input = (keyAlgorithm: string): CreateCertificateInput => ({
+    name: 'x', issuerId: 'i', usage: 'server', dnsNames: ['a.example'], keyAlgorithm,
+  });
+  expect(validateCreateCertificate(input('MLDSA'), 'acme').keyAlgorithm).toBe(MLDSA_ACME_HINT);
+  expect(validateCreateCertificate(input('MLDSA'), 'self_signed_ca').keyAlgorithm).toBeUndefined();
+  expect(validateCreateCertificate(input('RSA'), 'acme').keyAlgorithm).toBeUndefined();
+  expect(validateCreateCertificate(input('MLDSA')).keyAlgorithm).toBeUndefined();
 });
