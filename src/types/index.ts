@@ -396,6 +396,22 @@ export interface StreamEntrypoint {
   reserved: ReservedPort[];
 }
 
+/** GET /projects/:projectId/domains/:domainId/entrypoint: where to point DNS for a domain. */
+export interface DomainEntrypointAddress {
+  value: string;
+  type: 'ip' | 'hostname';
+  recordType: 'A' | 'AAAA' | 'CNAME';
+}
+
+export interface DomainEntrypoint {
+  hostname: string;
+  ready: boolean;
+  addresses: DomainEntrypointAddress[];
+  mode: 'dedicated' | 'shared';
+  status: DomainStatus;
+  statusMessage: string;
+}
+
 /** One live L4 route in GET /streams/:streamId/yamls. */
 export interface StreamRouteYAML {
   routeId: string;
