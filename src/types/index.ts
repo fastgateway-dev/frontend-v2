@@ -404,6 +404,8 @@ export interface StreamRouteYAML {
   routeYaml: string;
   /** Empty or absent when the route has no BackendTrafficPolicy. */
   backendTrafficPolicyYaml?: string;
+  /** Empty or absent when the route has no SecurityPolicy (no client IP rules). */
+  securityPolicyYaml?: string;
 }
 
 export interface StreamYAMLs {
@@ -426,6 +428,7 @@ export interface RouteYAMLs {
 export interface L4PreviewCreateResult {
   proposedYaml: string;
   proposedBackendTrafficPolicyYaml?: string;
+  proposedSecurityPolicyYaml?: string;
 }
 
 /** POST /streams/:streamId/routes/:routeId/preview. */
@@ -434,6 +437,8 @@ export interface L4PreviewUpdateResult {
   proposedYaml: string;
   currentBackendTrafficPolicyYaml?: string;
   proposedBackendTrafficPolicyYaml?: string;
+  currentSecurityPolicyYaml?: string;
+  proposedSecurityPolicyYaml?: string;
 }
 
 /** GET .../routes/:routeId/preview-delete (same shape as routesApi.previewDelete). */
@@ -504,6 +509,11 @@ export interface DomainSettingsConfig {
   http3?: HTTP3Config;
   tls?: TLSSettingsConfig;
   mtls?: DomainMTLSConfig;
+  headers?: DomainHeadersConfig;
+}
+
+export interface DomainHeadersConfig {
+  disableRetryAfterHeader?: boolean;
 }
 
 export interface ClientConnectionConfig {
@@ -952,6 +962,12 @@ export type DefaultTrafficPolicy = 'allow_all' | 'deny' | 'require_ip_allowlist'
 // Security status for routes with client attachments
 export type SecurityStatus = 'none' | 'warning' | 'protected';
 
+// Client IP allow/deny lists of a stream (L4) route.
+export interface L4ClientIPRules {
+  allow?: string[];
+  deny?: string[];
+}
+
 export interface RouteConfig {
   routeType?: RouteType;     // "backend" (default), "redirect", or "directResponse"
   matches: RouteMatch[];
@@ -964,6 +980,7 @@ export interface RouteConfig {
   urlRewrite?: URLRewrite;
   // Gateway listener port for L4 (tcp/udp) routes; lives in config to match the backend RouteConfig and StreamRoute.
   listenerPort?: number;
+  clientIPRules?: L4ClientIPRules;   // Stream (L4) routes only
   // Default traffic policy for requests without x-client-id header (when clients are attached)
   defaultTrafficPolicy?: DefaultTrafficPolicy;
   defaultAllowedCIDRs?: string[];    // CIDRs for "require_ip_allowlist" policy
@@ -1029,6 +1046,7 @@ export interface SecurityPolicyConfig {
 
 export interface CORSConfig {
   allowOrigins?: string[];
+  allowOriginRegexes?: string[];
   allowMethods?: string[];
   allowHeaders?: string[];
   exposeHeaders?: string[];
@@ -1183,15 +1201,19 @@ export interface ActiveHealthCheckConfig {
   unhealthyThreshold?: number;
   healthyThreshold?: number;
   type: 'HTTP' | 'TCP' | 'GRPC';
+  disableConnectionReuse?: boolean;
   http?: HTTPActiveHealthCheckConfig;
   tcp?: TCPActiveHealthCheckConfig;
   grpc?: GRPCActiveHealthCheckConfig;
 }
 
+export type HealthCheckHTTPProtocol = 'Auto' | 'HTTP1' | 'HTTP2';
+
 export interface HTTPActiveHealthCheckConfig {
   path: string;
   method?: string;
   expectedStatuses?: number[];
+  protocol?: HealthCheckHTTPProtocol;
 }
 
 export interface TCPActiveHealthCheckConfig {
@@ -1201,6 +1223,7 @@ export interface TCPActiveHealthCheckConfig {
 
 export interface GRPCActiveHealthCheckConfig {
   service?: string;
+  hostname?: string;
 }
 
 export interface HealthCheckPayload {
@@ -1406,6 +1429,13 @@ export interface WafPolicy {
 
 export interface ProjectCapabilities {
   rateLimitAvailable: boolean;
+  // Optional: an older backend doesn't send these; a missing flag counts as false.
+  streamAvailable?: boolean;
+  healthCheckOptionsAvailable?: boolean;
+  retryAfterToggleAvailable?: boolean;
+  corsOriginRegexAvailable?: boolean;
+  udpClientIPRulesAvailable?: boolean;
+  envoyGatewayVersionKnown?: boolean;
 }
 
 // BTP Timeout types (BackendTrafficPolicy-level, works for both HTTP and gRPC)

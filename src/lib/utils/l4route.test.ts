@@ -1,21 +1,31 @@
 import {
   buildCreateInput,
+  buildClientIPRules,
   buildPolicy,
+  buildUpdateInput,
+  clientIPRulesGate,
+  clientIPRulesSummary,
   diffMode,
   emptyPolicyForm,
   errorsForTab,
+  isCIDROrAddr,
   l4RouteKind,
   l4StatusBadge,
   mergeTabErrors,
+  parseCIDRList,
   parseListenerPort,
   policyCapabilities,
   policySummary,
   routeActions,
+  routeToFormState,
   tabErrors,
   tabForErrorKey,
+  validateClientIPRules,
   validateL4Form,
   type L4ValidationInput,
 } from './l4route';
+import { EG110_NOTE_NEEDS, OPEN_GATE } from './eg110-gates';
+import type { Route } from '@/types';
 
 describe('policyCapabilities', () => {
   test('tcp gets circuit breaker + LB + health check', () => {
@@ -192,4 +202,129 @@ test('policySummary', () => {
     'Health check: TCP active, every 10s, timeout 1s, unhealthy after 3, healthy after 2',
   ]);
   expect(policySummary({ circuitBreaker: {} })).toEqual(['Circuit breaker: defaults']);
+});
+
+describe('client IP rules', () => {
+  const form = (ipAllow: string, ipDeny: string) => ({ ...emptyPolicyForm(), ipAllow, ipDeny });
+  const values = (policy: ReturnType<typeof emptyPolicyForm>) => ({
+    name: 'db',
+    description: '',
+    teamId: 't1',
+    protocol: 'tcp' as const,
+    listenerPort: 5432,
+    backends: [{ namespace: 'ns', service: 'pg', port: '5432', weight: '100' }],
+    policy,
+  });
+
+  test('parseCIDRList splits on whitespace and commas and drops empties', () => {
+    expect(parseCIDRList(' 10.0.0.1, 10.0.0.2\n\n::1 ,')).toEqual(['10.0.0.1', '10.0.0.2', '::1']);
+    expect(parseCIDRList('')).toEqual([]);
+  });
+
+  test.each(['10.0.0.0/8', '10.1.2.3', '0.0.0.0/0', '2001:db8::/32', '::1'])('isCIDROrAddr accepts %s', (e) => {
+    expect(isCIDROrAddr(e)).toBe(true);
+  });
+
+  test.each([
+    '10.0.0.0/33',
+    '256.1.1.1',
+    '10.0.0',
+    '+1.0.0.1',
+    '10.0.0.0/',
+    '10.0.0.0/8/8',
+    '2001:db8::/129',
+    'fe80::1%eth0',
+    '::1]?x',
+    'abc',
+    '',
+  ])('isCIDROrAddr rejects "%s"', (e) => {
+    expect(isCIDROrAddr(e)).toBe(false);
+  });
+
+  test('validate: empty and valid lists have no errors', () => {
+    expect(validateClientIPRules(form('', ''))).toEqual({});
+    expect(validateClientIPRules(form('10.0.0.0/8', '10.1.0.0/16'))).toEqual({});
+  });
+
+  test('validate: invalid entry', () => {
+    expect(validateClientIPRules({ ipAllow: '10.0.0.0/8\nnope', ipDeny: '' })).toEqual({
+      ipAllow: '"nope" is not an IP address or CIDR',
+    });
+  });
+
+  test('validate: at most 100 entries per list', () => {
+    const list = (n: number) => Array.from({ length: n }, (_, i) => `10.0.0.${i}`).join('\n');
+    expect(validateClientIPRules(form(list(100), ''))).toEqual({});
+    expect(validateClientIPRules(form(list(101), '')).ipAllow).toBe('At most 100 entries');
+  });
+
+  test('validate: duplicates, case-insensitively', () => {
+    expect(validateClientIPRules(form('', '10.0.0.1, 10.0.0.1')).ipDeny).toMatch(/duplicate/i);
+    expect(validateClientIPRules(form('2001:DB8::1 2001:db8::1', '')).ipAllow).toBe('Duplicate entry 2001:db8::1');
+  });
+
+  test('validate: an entry cannot be in both lists', () => {
+    expect(validateClientIPRules({ ipAllow: '10.0.0.0/8', ipDeny: '10.0.0.0/8' }).ipDeny).toBe(
+      '10.0.0.0/8 is in both lists'
+    );
+    expect(validateClientIPRules(form('2001:db8::1', '2001:DB8::1')).ipDeny).toBe('2001:DB8::1 is in both lists');
+  });
+
+  test('build: nothing, both lists, one list', () => {
+    expect(buildClientIPRules({ ...emptyPolicyForm() })).toBeUndefined();
+    expect(buildClientIPRules(form('10.0.0.0/8\n192.168.0.0/16', '10.1.0.0/16'))).toEqual({
+      allow: ['10.0.0.0/8', '192.168.0.0/16'],
+      deny: ['10.1.0.0/16'],
+    });
+    expect(buildClientIPRules(form('', '10.1.0.0/16'))).toStrictEqual({ deny: ['10.1.0.0/16'] });
+  });
+
+  test('create and update payloads carry the rules in config', () => {
+    const v = values(form('10.0.0.0/8', ''));
+    expect(buildCreateInput('s1', v).config.clientIPRules).toEqual({ allow: ['10.0.0.0/8'] });
+    expect(buildUpdateInput(v).config?.clientIPRules).toEqual({ allow: ['10.0.0.0/8'] });
+  });
+
+  test('with no rules the clientIPRules key is absent', () => {
+    const v = values(emptyPolicyForm());
+    expect(buildCreateInput('s1', v).config).not.toHaveProperty('clientIPRules');
+    expect(buildUpdateInput(v).config).not.toHaveProperty('clientIPRules');
+  });
+
+  test('routeToFormState hydrates the textareas', () => {
+    const route = {
+      config: {
+        matches: [],
+        backends: [],
+        listenerPort: 5432,
+        clientIPRules: { allow: ['10.0.0.0/8', '10.2.0.0/16'] },
+      },
+    } as unknown as Route;
+    const { policy } = routeToFormState(route);
+    expect(policy.ipAllow).toBe('10.0.0.0/8\n10.2.0.0/16');
+    expect(policy.ipDeny).toBe('');
+  });
+
+  test('gate: TCP is always open, UDP needs the capability', () => {
+    expect(clientIPRulesGate('tcp', null, false)).toEqual(OPEN_GATE);
+    expect(
+      clientIPRulesGate(
+        'udp',
+        { rateLimitAvailable: true, udpClientIPRulesAvailable: false, envoyGatewayVersionKnown: true },
+        false
+      )
+    ).toEqual({ available: false, note: EG110_NOTE_NEEDS });
+  });
+
+  test('summary', () => {
+    expect(clientIPRulesSummary(undefined)).toEqual([]);
+    expect(clientIPRulesSummary({ allow: ['10.0.0.0/8'], deny: ['10.1.0.0/16'] })).toEqual([
+      'Allowed: 10.0.0.0/8',
+      'Denied: 10.1.0.0/16',
+    ]);
+  });
+
+  test('errors belong to the policy tab', () => {
+    expect(['ipAllow', 'ipDeny'].map(tabForErrorKey)).toEqual(['policy', 'policy']);
+  });
 });

@@ -1,6 +1,6 @@
 'use client';
 
-// Route + BackendTrafficPolicy manifests of an L4 route as YamlDiffViewer sections.
+// Route, BackendTrafficPolicy and SecurityPolicy manifests of an L4 route as YamlDiffViewer sections.
 // Each section picks create/update/delete from which side is present, and is
 // hidden when neither side has YAML. Used by the form Preview tab and the delete modal.
 
@@ -10,6 +10,7 @@ import { diffMode, type DiffMode } from '@/lib/utils/l4route';
 export interface L4ManifestPair {
   route?: string;
   btp?: string;
+  sp?: string;
 }
 
 interface Props {
@@ -23,6 +24,7 @@ export function L4ManifestDiff({ routeKind, current, proposed }: Props) {
   const sections = [
     { key: 'route', title: routeKind, cur: current?.route, prop: proposed?.route },
     { key: 'btp', title: 'BackendTrafficPolicy', cur: current?.btp, prop: proposed?.btp },
+    { key: 'sp', title: 'SecurityPolicy', cur: current?.sp, prop: proposed?.sp },
   ];
   const visible: Array<{ key: string; title: string; cur?: string; prop?: string; mode: DiffMode }> = [];
   for (const s of sections) {

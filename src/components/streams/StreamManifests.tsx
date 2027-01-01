@@ -1,7 +1,7 @@
 'use client';
 
 // Stream Manifests tab: the stream Gateway plus each live route's TCPRoute/UDPRoute
-// and BackendTrafficPolicy, collapsible and read-only.
+// with its BackendTrafficPolicy and SecurityPolicy, collapsible and read-only.
 
 import { useEffect, useState } from 'react';
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '@/components/ui';
@@ -72,6 +72,12 @@ export function StreamManifests({ projectId, streamId, refreshKey = 0 }: Props) 
                     <div>
                       <h4 className="text-sm font-medium text-gray-700 mb-2">BackendTrafficPolicy</h4>
                       <ManifestYaml yaml={r.backendTrafficPolicyYaml} />
+                    </div>
+                  )}
+                  {r.securityPolicyYaml && (
+                    <div>
+                      <h4 className="text-sm font-medium text-gray-700 mb-2">SecurityPolicy</h4>
+                      <ManifestYaml yaml={r.securityPolicyYaml} />
                     </div>
                   )}
                 </div>

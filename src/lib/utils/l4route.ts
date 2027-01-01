@@ -6,12 +6,15 @@ import type {
   BackendTrafficPolicyInput,
   CreateRouteInput,
   HealthCheckConfig,
+  L4ClientIPRules,
   LoadBalancerType,
+  ProjectCapabilities,
   Route,
   RouteBackend,
   StreamRoute,
   UpdateRouteInput,
 } from '@/types';
+import { featureGate, OPEN_GATE, type FeatureGate } from './eg110-gates';
 
 export type L4Protocol = 'tcp' | 'udp';
 
@@ -49,6 +52,9 @@ export interface L4PolicyForm {
   hcInterval: string;
   hcUnhealthyThreshold: string;
   hcHealthyThreshold: string;
+  /** Raw textarea text; see parseCIDRList. */
+  ipAllow: string;
+  ipDeny: string;
 }
 
 export const emptyPolicyForm = (): L4PolicyForm => ({
@@ -62,6 +68,8 @@ export const emptyPolicyForm = (): L4PolicyForm => ({
   hcInterval: '',
   hcUnhealthyThreshold: '',
   hcHealthyThreshold: '',
+  ipAllow: '',
+  ipDeny: '',
 });
 
 /** Parses a listener-port string; returns null unless it is an integer in 1-65535. */
@@ -120,6 +128,100 @@ export function buildPolicy(protocol: L4Protocol, f: L4PolicyForm): BackendTraff
   return Object.keys(btp).length > 0 ? btp : undefined;
 }
 
+// ---- Client IP rules ----
+
+// The server normalizes and stays authoritative; entries are sent as typed.
+const MAX_IP_ENTRIES = 100;
+
+export function parseCIDRList(text: string): string[] {
+  return text.split(/[\s,]+/).filter(Boolean);
+}
+
+const isPrefix = (s: string, max: number): boolean => /^\d{1,3}$/.test(s) && Number(s) <= max;
+
+const isIPv4 = (addr: string): boolean => {
+  const octets = addr.split('.');
+  return octets.length === 4 && octets.every((o) => isPrefix(o, 255));
+};
+
+const isIPv6 = (addr: string): boolean => {
+  // The character check keeps `%` zones and URL delimiters such as `]?` away from the URL parser.
+  if (!/^[0-9a-f:.]+$/i.test(addr)) return false;
+  try {
+    new URL(`http://[${addr}]`);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** A CIDR or a bare IPv4/IPv6 address. */
+export function isCIDROrAddr(entry: string): boolean {
+  const [addr, prefix, ...rest] = entry.split('/');
+  if (rest.length > 0) return false;
+  const v6 = addr.includes(':');
+  if (prefix !== undefined && !isPrefix(prefix, v6 ? 128 : 32)) return false;
+  return v6 ? isIPv6(addr) : isIPv4(addr);
+}
+
+/** The first problem in one list, or null. */
+function listError(entries: string[]): string | null {
+  if (entries.length > MAX_IP_ENTRIES) return `At most ${MAX_IP_ENTRIES} entries`;
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (!isCIDROrAddr(entry)) return `"${entry}" is not an IP address or CIDR`;
+    const key = entry.toLowerCase();
+    if (seen.has(key)) return `Duplicate entry ${entry}`;
+    seen.add(key);
+  }
+  return null;
+}
+
+/** Keys: ipAllow, ipDeny. An entry in both lists is reported on ipDeny. */
+export function validateClientIPRules(f: Pick<L4PolicyForm, 'ipAllow' | 'ipDeny'>): Record<string, string> {
+  const allow = parseCIDRList(f.ipAllow);
+  const deny = parseCIDRList(f.ipDeny);
+  const errs: Record<string, string> = {};
+
+  const allowError = listError(allow);
+  if (allowError) errs.ipAllow = allowError;
+
+  const allowed = new Set(allow.map((e) => e.toLowerCase()));
+  const both = deny.find((e) => allowed.has(e.toLowerCase()));
+  const denyError = listError(deny) ?? (both ? `${both} is in both lists` : null);
+  if (denyError) errs.ipDeny = denyError;
+
+  return errs;
+}
+
+/** The config value, or undefined when both lists are empty (omitting it removes the rules). */
+export function buildClientIPRules(f: L4PolicyForm): L4ClientIPRules | undefined {
+  const allow = parseCIDRList(f.ipAllow);
+  const deny = parseCIDRList(f.ipDeny);
+  if (allow.length === 0 && deny.length === 0) return undefined;
+  return {
+    ...(allow.length > 0 && { allow }),
+    ...(deny.length > 0 && { deny }),
+  };
+}
+
+/** Only UDP rules need Envoy Gateway 1.10. */
+export function clientIPRulesGate(
+  protocol: L4Protocol,
+  caps: ProjectCapabilities | null,
+  fetchFailed: boolean
+): FeatureGate {
+  return protocol === 'udp' ? featureGate(caps, 'udpClientIPRules', fetchFailed) : OPEN_GATE;
+}
+
+/** One line per non-empty list. */
+export function clientIPRulesSummary(rules: L4ClientIPRules | undefined): string[] {
+  const out: string[] = [];
+  if (rules?.allow?.length) out.push(`Allowed: ${rules.allow.join(', ')}`);
+  if (rules?.deny?.length) out.push(`Denied: ${rules.deny.join(', ')}`);
+  return out;
+}
+
 export interface L4FormValues {
   name: string;
   description: string;
@@ -133,6 +235,7 @@ export interface L4FormValues {
 /** Create payload: no matches/filters/security/TLS; listenerPort lives in config. */
 export function buildCreateInput(streamId: string, v: L4FormValues): CreateRouteInput {
   const btp = buildPolicy(v.protocol, v.policy);
+  const clientIPRules = buildClientIPRules(v.policy);
   return {
     streamId,
     name: v.name,
@@ -143,6 +246,7 @@ export function buildCreateInput(streamId: string, v: L4FormValues): CreateRoute
       matches: [],
       backends: buildBackends(v.backends),
       listenerPort: v.listenerPort,
+      ...(clientIPRules && { clientIPRules }),
     },
     ...(btp && { backendTrafficPolicy: btp }),
   };
@@ -151,12 +255,14 @@ export function buildCreateInput(streamId: string, v: L4FormValues): CreateRoute
 /** Update payload (name/protocol/team are immutable after create). */
 export function buildUpdateInput(v: L4FormValues): UpdateRouteInput {
   const btp = buildPolicy(v.protocol, v.policy);
+  const clientIPRules = buildClientIPRules(v.policy);
   return {
     description: v.description || undefined,
     config: {
       matches: [],
       backends: buildBackends(v.backends),
       listenerPort: v.listenerPort,
+      ...(clientIPRules && { clientIPRules }),
     },
     ...(btp && { backendTrafficPolicy: btp }),
   };
@@ -188,6 +294,8 @@ export function routeToFormState(route: Route): {
     if (active.unhealthyThreshold != null) p.hcUnhealthyThreshold = String(active.unhealthyThreshold);
     if (active.healthyThreshold != null) p.hcHealthyThreshold = String(active.healthyThreshold);
   }
+  p.ipAllow = (route.config?.clientIPRules?.allow ?? []).join('\n');
+  p.ipDeny = (route.config?.clientIPRules?.deny ?? []).join('\n');
   return {
     backends: (route.config?.backends ?? []).map((b) => ({
       namespace: b.namespace ?? '',

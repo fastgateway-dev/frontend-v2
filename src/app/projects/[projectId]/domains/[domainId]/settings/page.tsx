@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Plus, AlertTriangle, Info, X, Shield, Trash2, Upload, Sparkles, MessageSquare, Globe } from 'lucide-react';
-import { Button, Card, CardContent, Badge, Tabs, TabsList, TabsTrigger, TabsContent, Accordion, AccordionItem, AccordionTrigger, AccordionContent, Input, InfoTooltip, Select } from '@/components/ui';
+import { Button, Card, CardContent, Badge, Tabs, TabsList, TabsTrigger, TabsContent, Accordion, AccordionItem, AccordionTrigger, AccordionContent, Input, InfoTooltip, Select, Checkbox } from '@/components/ui';
 import { domainsApi, domainTemplatesApi } from '@/lib/api';
 import { aiApi } from '@/lib/api/ai';
 import { dnsRecordsApi } from '@/lib/api/dns-records';
@@ -12,6 +12,10 @@ import { dnsZonesApi } from '@/lib/api/dns-zones';
 import { dnsCredentialsApi } from '@/lib/api/dns-credentials';
 import { dnsRecordStatusBadge, matchingZonesFor } from '@/lib/utils/dns';
 import { domainNeedsTLSSecret } from '@/lib/utils/gateway-listeners';
+import { buildHeadersSettings, effectiveMtlsOptional, mtlsOptionalLocked } from '@/lib/utils/domain-settings';
+import { featureGate, gatedControl } from '@/lib/utils/eg110-gates';
+import { useProjectCapabilities } from '@/hooks/useProjectCapabilities';
+import { EG110GateNote } from '@/components/features/eg110-gate-note';
 import { DNSRecordFields } from '@/components/features/dns-record-fields';
 import { TlsSecretCombobox } from '@/components/features/tls-secret-combobox';
 import { AIReviewCard } from '@/components/features/ai-review-card';
@@ -66,6 +70,7 @@ export default function DomainSettingsPage() {
   const router = useRouter();
   const projectId = params.projectId as string;
   const domainId = params.domainId as string;
+  const { capabilities, fetchFailed } = useProjectCapabilities(projectId);
 
   const [domain, setDomain] = useState<Domain | null>(null);
   const [domainTemplate, setDomainTemplate] = useState<DomainTemplate | null>(null);
@@ -143,6 +148,10 @@ export default function DomainSettingsPage() {
   const [mtlsCACerts, setMtlsCACerts] = useState<MTLSCACert[]>([]);
   const [mtlsSanWhitelist, setMtlsSanWhitelist] = useState<MTLSSANEntry[]>([]);
   const [mtlsHashWhitelist, setMtlsHashWhitelist] = useState<string[]>([]);
+
+  // Headers state
+  const [disableRetryAfter, setDisableRetryAfter] = useState(false);
+
   // BTP: Compression state
   const [compressionEnabled, setCompressionEnabled] = useState(false);
   const [compressionTypes, setCompressionTypes] = useState<CompressionType[]>([]);
@@ -516,6 +525,9 @@ export default function DomainSettingsPage() {
       setMtlsHashWhitelist([]);
     }
 
+    // Headers
+    setDisableRetryAfter(settingsData?.settings?.headers?.disableRetryAfterHeader === true);
+
     // Backend Traffic Policy
     const btp = settingsData?.backendTrafficPolicy;
     if (btp) {
@@ -797,11 +809,17 @@ export default function DomainSettingsPage() {
     if (mtlsEnabled || mtlsSanWhitelist.length > 0 || mtlsHashWhitelist.length > 0) {
       input.mtls = {
         enabled: mtlsEnabled,
-        optional: mtlsOptional,
+        optional: effectiveMtlsOptional(mtlsOptional, mtlsSanWhitelist, mtlsHashWhitelist),
         caCerts: mtlsCACerts.length > 0 ? mtlsCACerts : undefined,
         sanWhitelist: mtlsSanWhitelist.length > 0 ? mtlsSanWhitelist : undefined,
         hashWhitelist: mtlsHashWhitelist.length > 0 ? mtlsHashWhitelist : undefined,
       };
+    }
+
+    // After mtls, to keep the API's key order.
+    const headers = buildHeadersSettings(disableRetryAfter);
+    if (headers) {
+      input.headers = headers;
     }
 
     // Backend Traffic Policy
@@ -996,6 +1014,12 @@ export default function DomainSettingsPage() {
       </div>
     );
   }
+
+  // Derived below the hooks: React Compiler drops their memoization otherwise.
+  const retryGate = featureGate(capabilities, 'retryAfterToggle', fetchFailed);
+  const retryControl = gatedControl(retryGate, disableRetryAfter);
+  const mtlsLocked = mtlsOptionalLocked(mtlsSanWhitelist, mtlsHashWhitelist);
+  const mtlsOptionalShown = effectiveMtlsOptional(mtlsOptional, mtlsSanWhitelist, mtlsHashWhitelist);
 
   // DNS hosted-zone picker: zones registered that cover this domain's
   // hostname, and the provider behind whichever zone is currently selected.
@@ -1291,7 +1315,7 @@ export default function DomainSettingsPage() {
                         Configure client-facing settings for all routes on this domain. These settings apply at the domain level via ClientTrafficPolicy.
                       </p>
 
-                      <Accordion type="multiple" defaultValue={['connection', 'ipdetection', 'timeouts', 'protocol', 'tls', 'mtls']}>
+                      <Accordion type="multiple" defaultValue={['connection', 'ipdetection', 'timeouts', 'protocol', 'tls', 'mtls', 'headers']}>
                         {/* Client Connection Section */}
                         <AccordionItem value="connection">
                           <AccordionTrigger value="connection">
@@ -1599,16 +1623,18 @@ export default function DomainSettingsPage() {
                                     <label className="block text-sm font-medium mb-2">Certificate Validation Mode</label>
                                     <div className="flex gap-4">
                                       <label className="flex items-center gap-2">
-                                        <input type="radio" name="mtlsMode" checked={mtlsOptional} onChange={() => setMtlsOptional(true)} className="w-4 h-4 text-primary-600" />
+                                        <input type="radio" name="mtlsMode" checked={mtlsOptionalShown} disabled={mtlsLocked} onChange={() => setMtlsOptional(true)} className="w-4 h-4 text-primary-600 disabled:opacity-50 disabled:cursor-not-allowed" />
                                         <span className="text-sm">Optional</span>
                                       </label>
                                       <label className="flex items-center gap-2">
-                                        <input type="radio" name="mtlsMode" checked={!mtlsOptional} onChange={() => setMtlsOptional(false)} className="w-4 h-4 text-primary-600" />
+                                        <input type="radio" name="mtlsMode" checked={!mtlsOptionalShown} onChange={() => setMtlsOptional(false)} className="w-4 h-4 text-primary-600" />
                                         <span className="text-sm">Required</span>
                                       </label>
                                     </div>
                                     <p className="text-xs text-gray-500 mt-1">
-                                      {mtlsOptional ? 'Clients may optionally present certificates' : 'All clients must present valid certificates'}
+                                      {mtlsLocked
+                                        ? "Optional mode can't be combined with SAN or certificate-hash matching: Envoy Gateway requires a client certificate whenever matchers are set."
+                                        : mtlsOptional ? 'Clients may optionally present certificates' : 'All clients must present valid certificates'}
                                     </p>
                                   </div>
         
@@ -1701,6 +1727,29 @@ export default function DomainSettingsPage() {
                                   </div>
                                 </div>
                               )}
+                            </div>
+                          </AccordionContent>
+                        </AccordionItem>
+
+                        {/* Headers Section */}
+                        <AccordionItem value="headers">
+                          <AccordionTrigger value="headers">
+                            Headers
+                          </AccordionTrigger>
+                          <AccordionContent value="headers">
+                            <div className="space-y-2">
+                              <label className="flex items-center gap-2">
+                                <Checkbox
+                                  checked={disableRetryAfter}
+                                  disabled={retryControl === 'disabled' || (retryControl === 'clear-only' && !disableRetryAfter)}
+                                  onChange={(e) => setDisableRetryAfter(e.target.checked)}
+                                />
+                                <span className="text-sm">Don&apos;t send Retry-After on rate-limited responses</span>
+                              </label>
+                              <p className="text-xs text-gray-500">
+                                Envoy Gateway 1.10 adds a Retry-After header to 429 responses from rate limiting. This only affects routes that use rate limiting.
+                              </p>
+                              <EG110GateNote gate={retryGate} />
                             </div>
                           </AccordionContent>
                         </AccordionItem>
