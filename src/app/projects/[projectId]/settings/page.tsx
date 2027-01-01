@@ -6,6 +6,7 @@ import { Settings, Plus, Trash2, Pencil, ShieldCheck, AlertCircle } from 'lucide
 import { Button, Card, CardContent, CardHeader, Badge, Modal, Input, Select, Checkbox } from '@/components/ui';
 import { projectsApi } from '@/lib/api';
 import { metricsApi } from '@/lib/api/metrics';
+import { LogsSettingsCard } from '@/components/logs/LogsSettingsCard';
 import { LabelFilterEditor } from '@/components/observability/LabelFilterEditor';
 import { filtersToRows, rowsToFilters, type LabelFilterRow } from '@/components/observability/label-filter';
 import { useProjectPermissions } from '@/stores/permissions';
@@ -692,6 +693,8 @@ export default function ProjectSettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      {project && <LogsSettingsCard project={project} onSaved={setProject} />}
 
       {/* Create/Edit Policy Modal */}
       <Modal

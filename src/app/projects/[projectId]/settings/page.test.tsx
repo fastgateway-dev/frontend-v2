@@ -9,6 +9,7 @@ jest.mock('@/lib/api', () => ({
 }));
 jest.mock('@/lib/api/metrics', () => ({ metricsApi: { testConnection: jest.fn() } }));
 jest.mock('@/stores/permissions', () => ({ useProjectPermissions: jest.fn() }));
+jest.mock('@/lib/api/logs', () => ({ logsApi: { testConnection: jest.fn() } }));
 import { projectsApi } from '@/lib/api';
 import { metricsApi } from '@/lib/api/metrics';
 import { useProjectPermissions } from '@/stores/permissions';

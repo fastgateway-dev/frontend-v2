@@ -8,6 +8,7 @@ import type {
   TelemetryFilePath,
 } from '@/types';
 import {
+  ACCESS_LOG_JSON_DEFAULT,
   AccessLogFormatPreset,
   defaultAccessLog,
   presetToFormat,
@@ -154,7 +155,13 @@ function formatToPreset(f: TelemetryAccessLogFormat): AccessLogFormatPreset {
   if (f.type === 'text') {
     return f.text && f.text.length > 0 ? 'default-envoy' : 'custom-text';
   }
-  return f.json && Object.keys(f.json).length > 0 ? 'json-recommended' : 'custom-json';
+  // Only the exact preset counts. A template with an earlier version of it must
+  // show as custom, or choosing the current one would change nothing.
+  const json = f.json ?? {};
+  const same =
+    Object.keys(json).length === Object.keys(ACCESS_LOG_JSON_DEFAULT).length &&
+    Object.entries(ACCESS_LOG_JSON_DEFAULT).every(([k, v]) => json[k] === v);
+  return same ? 'json-recommended' : 'custom-json';
 }
 
 function Field({ label, value, onChange, disabled }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
