@@ -26,3 +26,18 @@ test('updateSettings returns null when there are no settings', async () => {
   (apiClient.put as jest.Mock).mockResolvedValue({ data: null });
   await expect(domainsApi.updateSettings('p1', 'd1', {})).resolves.toBeNull();
 });
+
+test('getEntrypoint GETs the domain entrypoint', async () => {
+  const entrypoint = {
+    hostname: 'app.example.com',
+    ready: true,
+    addresses: [{ value: '203.0.113.10', type: 'ip', recordType: 'A' }],
+    mode: 'dedicated',
+    status: 'active',
+    statusMessage: '',
+  };
+  (apiClient.get as jest.Mock).mockResolvedValue({ data: entrypoint });
+  const result = await domainsApi.getEntrypoint('p1', 'd1');
+  expect(apiClient.get).toHaveBeenCalledWith('/projects/p1/domains/d1/entrypoint');
+  expect(result).toEqual(entrypoint);
+});

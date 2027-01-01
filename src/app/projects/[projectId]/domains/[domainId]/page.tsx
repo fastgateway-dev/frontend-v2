@@ -14,7 +14,34 @@ import { dnsRecordsApi } from '@/lib/api/dns-records';
 import { dnsZonesApi } from '@/lib/api/dns-zones';
 import { dnsCredentialsApi } from '@/lib/api/dns-credentials';
 import { dnsRecordStatusBadge } from '@/lib/utils/dns';
+import { dnsTargetView, entrypointFetchError, type EntrypointFetch } from '@/lib/utils/domain-entrypoint';
 import type { Domain, Route, Project, ProjectPermissions, DomainSettings, DomainDNSRecord, DNSHostedZone, DNSProviderCredential } from '@/types';
+
+// One address in the "Point your DNS here" box; each row tracks its own "Copied".
+function DnsTargetRow({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    await navigator.clipboard.writeText(value);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <span className="font-mono text-sm text-gray-900 break-all">{label}</span>
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={handleCopy}
+        className="flex-shrink-0"
+        aria-label={copied ? `Copied ${value}` : `Copy ${value}`}
+      >
+        <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+      </Button>
+    </div>
+  );
+}
 
 export default function DomainDetailPage() {
   const params = useParams();
@@ -36,6 +63,7 @@ export default function DomainDetailPage() {
   const [dnsRecord, setDnsRecord] = useState<DomainDNSRecord | null>(null);
   const [hostedZones, setHostedZones] = useState<DNSHostedZone[]>([]);
   const [dnsCredentials, setDnsCredentials] = useState<DNSProviderCredential[]>([]);
+  const [entrypoint, setEntrypoint] = useState<EntrypointFetch>({ state: 'loading' });
 
   // YAML manifest state
   const [gatewayYaml, setGatewayYaml] = useState('');
@@ -59,6 +87,11 @@ export default function DomainDetailPage() {
   }, [projectId, domainId]);
 
   const loadData = async () => {
+    // Not awaited: a failure here must not reject the page load.
+    domainsApi.getEntrypoint(projectId, domainId)
+      .then((data) => setEntrypoint({ state: 'loaded', data }))
+      .catch((error) => setEntrypoint(entrypointFetchError(error)));
+
     try {
       const [domainData, routesData, permsData, settingsData, yamlsData, aiStatus, projectData, dnsRecordData, hostedZonesData, dnsCredentialsData] = await Promise.all([
         domainsApi.get(projectId, domainId),
@@ -133,6 +166,8 @@ export default function DomainDetailPage() {
       setDeployingRouteId(null);
     }
   };
+
+  const dnsTarget = dnsTargetView(!!dnsRecord, entrypoint);
 
   const canDeployRoute = (route: Route) => {
     return route.status === 'approved' || route.status === 'pending_deploy';
@@ -513,7 +548,27 @@ export default function DomainDetailPage() {
                                 )}
                               </>
                             ) : (
-                              <p className="text-sm text-gray-400">Not managed by FastGateway</p>
+                              <>
+                                <p className="text-sm text-gray-400">Not managed by FastGateway</p>
+                                {dnsTarget.kind === 'ready' && (
+                                  <div className="space-y-2">
+                                    <h4 className="text-sm font-medium text-gray-700">Point your DNS here</h4>
+                                    <p className="text-sm text-gray-500 break-all">Create a DNS record for {dnsTarget.hostname} that points at:</p>
+                                    {dnsTarget.rows.map((row) => (
+                                      <DnsTargetRow key={row.label} value={row.value} label={row.label} />
+                                    ))}
+                                    {dnsTarget.shared && (
+                                      <p className="text-xs text-gray-500">This address is shared with other domains on the same template.</p>
+                                    )}
+                                  </div>
+                                )}
+                                {dnsTarget.kind === 'waiting' && (
+                                  <p className="text-sm text-gray-500">{dnsTarget.message}</p>
+                                )}
+                                {dnsTarget.kind === 'error' && (
+                                  <p className="text-sm text-red-600">{dnsTarget.message}</p>
+                                )}
+                              </>
                             )}
                           </div>
                         </AccordionContent>
