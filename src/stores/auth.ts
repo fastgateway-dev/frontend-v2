@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { User } from '@/types';
-import { authApi, getAccessToken, clearTokens, refreshAccessToken } from '@/lib/api';
+import { authApi, getAccessToken, clearTokens, refreshSession } from '@/lib/api';
 
 interface AuthState {
   user: User | null;
@@ -34,8 +34,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   checkAuth: async () => {
     // The access token is only in memory, so after a page load there is
     // none: the refresh cookie, if still valid, gets a new one.
-    const accessToken = getAccessToken() ?? (await refreshAccessToken());
-    if (!accessToken) {
+    if (!getAccessToken() && (await refreshSession()).status !== 'ok') {
       set({ user: null, isLoading: false, isAuthenticated: false });
       return;
     }

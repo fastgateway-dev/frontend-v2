@@ -44,10 +44,17 @@ export const authApi = {
     return response.data;
   },
 
-  // Ends every other session of the user; this one continues with the new
-  // access token in the response (and a rotated refresh cookie).
-  changePassword: async (data: ChangePasswordRequest): Promise<void> => {
+  // Ends every other session of the user. This one continues with the new
+  // access token in the response (and a rotated refresh cookie), unless the
+  // request had no valid refresh cookie: then the answer is 204, this session
+  // has ended too, and the person must sign in again.
+  changePassword: async (data: ChangePasswordRequest): Promise<{ signedOut: boolean }> => {
     const response = await apiClient.put<{ accessToken: string }>('/auth/password', data);
+    if (response.status === 204) {
+      clearTokens();
+      return { signedOut: true };
+    }
     setAccessToken(response.data.accessToken);
+    return { signedOut: false };
   },
 };

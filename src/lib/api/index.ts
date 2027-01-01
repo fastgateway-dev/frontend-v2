@@ -23,4 +23,12 @@ export { systemSettingsApi } from './systemSettings';
 export { dnsCredentialsApi } from './dns-credentials';
 export { certificateIssuersApi } from './certificate-issuers';
 export { certificatesApi } from './certificates';
-export { setAccessToken, getAccessToken, clearTokens, refreshAccessToken, authorizedFetch } from './client';
+export {
+  setAccessToken,
+  getAccessToken,
+  clearTokens,
+  refreshSession,
+  exchangeProxyJwt,
+  authorizedFetch,
+} from './client';
+export type { SessionResult } from './client';

@@ -23,6 +23,7 @@ function LoginContent() {
   const [ssoConfig, setSSOConfig] = useState<SSOPublicConfig | null>(null);
 
   const ssoError = searchParams?.get('error');
+  const passwordChanged = searchParams?.get('passwordChanged') === '1';
 
   const { register, handleSubmit, formState: { errors } } = useForm<LoginForm>();
 
@@ -66,6 +67,12 @@ function LoginContent() {
 
         <Card>
           <CardContent className="pt-6">
+            {passwordChanged && (
+              <div className="mb-4 p-3 bg-green-50 border border-green-200 rounded-lg text-green-700 text-sm">
+                Your password was changed. Sign in again with the new password.
+              </div>
+            )}
+
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
               {error && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">

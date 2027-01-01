@@ -170,14 +170,19 @@ function SecurityTab() {
     setSubmitting(true);
 
     try {
-      await authApi.changePassword({
+      const { signedOut } = await authApi.changePassword({
         currentPassword,
         newPassword,
       });
-      setSuccess(true);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      if (signedOut) {
+        // A full page load, so nothing of the ended session stays in memory.
+        window.location.href = '/login?passwordChanged=1';
+        return;
+      }
+      setSuccess(true);
     } catch (err: unknown) {
       const error = err as { response?: { data?: { error?: string } } };
       setError(error.response?.data?.error || 'Failed to change password');

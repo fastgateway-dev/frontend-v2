@@ -2,7 +2,7 @@
 
 import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { refreshAccessToken } from '@/lib/api/client';
+import { refreshSession } from '@/lib/api/client';
 
 function CallbackContent() {
   const router = useRouter();
@@ -20,9 +20,9 @@ function CallbackContent() {
     // The SSO callback left the refresh token in an HttpOnly cookie; exchange
     // it for an access token. No token is ever passed in this page's URL.
     let cancelled = false;
-    refreshAccessToken().then((token) => {
+    refreshSession().then((session) => {
       if (cancelled) return;
-      if (!token) {
+      if (session.status !== 'ok') {
         setError('Sign-in did not complete. Please try again.');
         return;
       }
