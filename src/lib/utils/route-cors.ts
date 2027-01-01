@@ -17,12 +17,12 @@ export function buildCORS(f: CORSFormState): CORSConfig | undefined {
   if (!f.enabled) return undefined;
   const cors: CORSConfig = {};
   if (f.allowOrigins.length > 0) cors.allowOrigins = f.allowOrigins;
-  if (f.allowOriginRegexes.length > 0) cors.allowOriginRegexes = f.allowOriginRegexes;
   if (f.allowMethods.length > 0) cors.allowMethods = f.allowMethods;
   if (f.allowHeaders.length > 0) cors.allowHeaders = f.allowHeaders;
   if (f.exposeHeaders.length > 0) cors.exposeHeaders = f.exposeHeaders;
   if (f.maxAge) cors.maxAge = parseInt(f.maxAge, 10);
   if (f.allowCredentials) cors.allowCredentials = true;
+  if (f.allowOriginRegexes.length > 0) cors.allowOriginRegexes = f.allowOriginRegexes;
   return Object.keys(cors).length > 0 ? cors : undefined;
 }
 

@@ -38,6 +38,30 @@ describe('buildCORS', () => {
     });
   });
 
+  // The edit page's JSON.stringify change check depends on matching the API's key order.
+  it("emits keys in the API's order", () => {
+    const cors = buildCORS(
+      form({
+        allowOrigins: ['https://a.com'],
+        allowOriginRegexes: ['^https://x$'],
+        allowMethods: ['GET'],
+        allowHeaders: ['X-A'],
+        exposeHeaders: ['X-B'],
+        maxAge: '600',
+        allowCredentials: true,
+      })
+    );
+    expect(Object.keys(cors!)).toEqual([
+      'allowOrigins',
+      'allowMethods',
+      'allowHeaders',
+      'exposeHeaders',
+      'maxAge',
+      'allowCredentials',
+      'allowOriginRegexes',
+    ]);
+  });
+
   it('carries headers through', () => {
     expect(buildCORS(form({ allowHeaders: ['X-A'], exposeHeaders: ['X-B'] }))).toStrictEqual({
       allowHeaders: ['X-A'],
