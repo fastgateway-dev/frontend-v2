@@ -6,6 +6,8 @@ import { Settings, Plus, Trash2, Pencil, ShieldCheck, AlertCircle } from 'lucide
 import { Button, Card, CardContent, CardHeader, Badge, Modal, Input, Select, Checkbox } from '@/components/ui';
 import { projectsApi } from '@/lib/api';
 import { metricsApi } from '@/lib/api/metrics';
+import { LabelFilterEditor } from '@/components/observability/LabelFilterEditor';
+import { filtersToRows, rowsToFilters, type LabelFilterRow } from '@/components/observability/label-filter';
 import { useProjectPermissions } from '@/stores/permissions';
 import { canEditProjectSettings, metricsSecretRequired } from '@/lib/utils/project-settings';
 import type { Project, ApprovalPolicy, PolicyStageTemplate } from '@/types';
@@ -92,7 +94,8 @@ export default function ProjectSettingsPage() {
   const [metricsToken, setMetricsToken] = useState('');
   const [metricsTlsSkipVerify, setMetricsTlsSkipVerify] = useState(false);
   const [metricsCaCert, setMetricsCaCert] = useState('');
-  const [metricsTestResult, setMetricsTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [metricsLabels, setMetricsLabels] = useState<LabelFilterRow[]>([]);
+  const [metricsTestResult, setMetricsTestResult] = useState<{ ok: boolean; message: string; warning?: string } | null>(null);
   const [metricsTesting, setMetricsTesting] = useState(false);
   const [metricsSaving, setMetricsSaving] = useState(false);
   const [metricsError, setMetricsError] = useState<string | null>(null);
@@ -140,6 +143,7 @@ export default function ProjectSettingsPage() {
       setMetricsUsername(data.metricsUsername ?? '');
       setMetricsTlsSkipVerify(data.metricsTlsSkipVerify ?? false);
       setMetricsCaCert(data.metricsCaCert ?? '');
+      setMetricsLabels(filtersToRows(data.metricsLabelFilters));
     } catch (error) {
       console.error('Failed to load project:', error);
     } finally {
@@ -188,7 +192,13 @@ export default function ProjectSettingsPage() {
       setMetricsError('The endpoint URL changed: re-enter the basic auth password for the new endpoint.');
       return;
     }
+    const labels = rowsToFilters(metricsLabels);
+    if (labels.error !== undefined) {
+      setMetricsError(labels.error);
+      return;
+    }
     setMetricsSaving(true);
+    setMetricsTestResult(null);
     try {
       const updated = await projectsApi.update(projectId, {
         metricsEndpointUrl,
@@ -196,11 +206,13 @@ export default function ProjectSettingsPage() {
         metricsUsername,
         metricsTlsSkipVerify,
         metricsCaCert,
+        metricsLabelFilters: labels.filters,
         ...(metricsToken ? { metricsToken } : {}),
         ...(metricsPassword ? { metricsPassword } : {}),
       });
       setProject(updated);
       setMetricsSuccess('Observability settings saved');
+      setMetricsLabels(filtersToRows(labels.filters));
       setMetricsToken('');
       setMetricsPassword('');
       setTimeout(() => setMetricsSuccess(null), 3000);
@@ -221,6 +233,7 @@ export default function ProjectSettingsPage() {
         message: res.ok
           ? `Connected${res.prometheusVersion ? ` (${res.prometheusVersion})` : ''}`
           : (res.error ?? 'Failed'),
+        warning: res.warning,
       });
     } catch (err) {
       setMetricsTestResult({
@@ -611,6 +624,13 @@ export default function ProjectSettingsPage() {
             </>
           )}
 
+          <LabelFilterEditor
+            title="Label filter (optional)"
+            help="Added to every metrics query. Use it when several clusters share one Prometheus, so that their traffic isn't added together."
+            rows={metricsLabels}
+            onChange={setMetricsLabels}
+          />
+
           <label className="flex items-center gap-2 cursor-pointer">
             <Checkbox
               checked={metricsTlsSkipVerify}
@@ -659,8 +679,14 @@ export default function ProjectSettingsPage() {
               {metricsTesting ? 'Testing…' : 'Test Connection'}
             </Button>
             {metricsTestResult && (
-              <span className={`text-sm ${metricsTestResult.ok ? 'text-green-600' : 'text-red-600'}`}>
+              <span
+                role="status"
+                className={`text-sm ${
+                  metricsTestResult.warning ? 'text-amber-700' : metricsTestResult.ok ? 'text-green-600' : 'text-red-600'
+                }`}
+              >
                 {metricsTestResult.ok ? '✓' : '✗'} {metricsTestResult.message}
+                {metricsTestResult.warning && `. ${metricsTestResult.warning}`}
               </span>
             )}
           </div>

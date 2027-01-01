@@ -71,6 +71,7 @@ export interface Project {
   metricsUsername?: string;
   metricsTlsSkipVerify?: boolean;
   metricsCaCert?: string;
+  metricsLabelFilters?: Record<string, string>;
 }
 
 export interface MetricsPoint {
@@ -122,6 +123,8 @@ export interface TestMetricsConnectionResult {
   ok: boolean;
   prometheusVersion?: string;
   error?: string;
+  /** Set when the connection works but the label filter matches no Envoy metrics. */
+  warning?: string;
 }
 
 export interface CreateProjectInput {
@@ -164,6 +167,7 @@ export interface UpdateProjectInput {
   metricsToken?: string;
   metricsTlsSkipVerify?: boolean;
   metricsCaCert?: string;
+  metricsLabelFilters?: Record<string, string>;
 }
 
 // Permission types (for team-project assignments)
