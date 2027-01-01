@@ -957,6 +957,12 @@ export type DefaultTrafficPolicy = 'allow_all' | 'deny' | 'require_ip_allowlist'
 // Security status for routes with client attachments
 export type SecurityStatus = 'none' | 'warning' | 'protected';
 
+// Client IP allow/deny lists of a stream (L4) route.
+export interface L4ClientIPRules {
+  allow?: string[];
+  deny?: string[];
+}
+
 export interface RouteConfig {
   routeType?: RouteType;     // "backend" (default), "redirect", or "directResponse"
   matches: RouteMatch[];
@@ -969,6 +975,7 @@ export interface RouteConfig {
   urlRewrite?: URLRewrite;
   // Gateway listener port for L4 (tcp/udp) routes; lives in config to match the backend RouteConfig and StreamRoute.
   listenerPort?: number;
+  clientIPRules?: L4ClientIPRules;   // Stream (L4) routes only
   // Default traffic policy for requests without x-client-id header (when clients are attached)
   defaultTrafficPolicy?: DefaultTrafficPolicy;
   defaultAllowedCIDRs?: string[];    // CIDRs for "require_ip_allowlist" policy
