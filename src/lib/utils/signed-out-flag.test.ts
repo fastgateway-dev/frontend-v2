@@ -25,6 +25,30 @@ describe('signed-out flag', () => {
     expect(window.localStorage.length).toBe(0);
   });
 
+  it('tells a sign-out that did not finish from one that did', () => {
+    const flag = loadFlag();
+    expect(flag.signOutState()).toBe('none');
+
+    flag.markSignOutFailed();
+    expect({ ...window.localStorage }).toEqual({ fg_signed_out: 'failed' });
+    expect(flag.signOutState()).toBe('failed');
+    expect(flag.isSignedOut()).toBe(true);
+
+    flag.markSignedOut();
+    expect(flag.signOutState()).toBe('done');
+
+    flag.markSignOutFailed();
+    flag.clearSignedOut();
+    expect(flag.signOutState()).toBe('none');
+  });
+
+  it.each(['', '0', 'true', 'FAILED'])('reads an unknown value (%j) as signed out', (value) => {
+    window.localStorage.setItem('fg_signed_out', value);
+
+    expect(loadFlag().signOutState()).toBe('done');
+    expect(loadFlag().isSignedOut()).toBe(true);
+  });
+
   it('survives a module reload', () => {
     loadFlag().markSignedOut();
 
@@ -38,6 +62,7 @@ describe('signed-out flag', () => {
     const flag = loadFlag();
 
     expect(() => flag.markSignedOut()).not.toThrow();
+    expect(() => flag.markSignOutFailed()).not.toThrow();
     expect(() => flag.clearSignedOut()).not.toThrow();
     expect(flag.isSignedOut()).toBe(false);
   });
@@ -51,6 +76,7 @@ describe('signed-out flag', () => {
     const flag = loadFlag();
 
     expect(() => flag.markSignedOut()).not.toThrow();
+    expect(() => flag.markSignOutFailed()).not.toThrow();
     expect(() => flag.clearSignedOut()).not.toThrow();
     expect(flag.isSignedOut()).toBe(false);
   });
@@ -60,6 +86,7 @@ describe('signed-out flag', () => {
     const flag = loadFlag();
 
     expect(() => flag.markSignedOut()).not.toThrow();
+    expect(() => flag.markSignOutFailed()).not.toThrow();
     expect(() => flag.clearSignedOut()).not.toThrow();
     expect(flag.isSignedOut()).toBe(false);
     windowSpy.mockRestore();

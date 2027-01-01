@@ -7,8 +7,8 @@ const params = new URLSearchParams();
 jest.mock('next/navigation', () => ({ useRouter: () => router, useSearchParams: () => params }));
 jest.mock('@/lib/api/client', () => ({ refreshSession: jest.fn() }));
 
-const open = async (session: unknown) => {
-  window.localStorage.setItem('fg_signed_out', '1');
+const open = async (session: unknown, flag = '1') => {
+  window.localStorage.setItem('fg_signed_out', flag);
   (refreshSession as jest.Mock).mockResolvedValue(session);
   await act(async () => {
     render(<SSOCallbackPage />);
@@ -17,8 +17,8 @@ const open = async (session: unknown) => {
 };
 beforeEach(() => router.push.mockClear());
 
-it('an OIDC sign-in clears the signed-out flag', async () => {
-  await expect(open({ status: 'ok', accessToken: 'token' })).resolves.toBeNull();
+it.each(['1', 'failed'])('an OIDC sign-in clears the signed-out flag (%s)', async (flag) => {
+  await expect(open({ status: 'ok', accessToken: 'token' }, flag)).resolves.toBeNull();
 
   expect(router.push).toHaveBeenCalledWith('/projects');
 });

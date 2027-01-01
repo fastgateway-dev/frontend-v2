@@ -23,19 +23,5 @@ export const loginPathFor = (path: string): string => {
   return next && next !== '/' && next !== START ? `/login?next=${encodeURIComponent(next)}` : '/login';
 };
 
-/**
- * What the login page says about a sign-out, when that is more than "You're
- * signed out". `unconfirmed`: a failed sign-out was repeated, but this browser
- * had no session left to do it with.
- */
-export type SignOutOutcome = 'ended' | 'failed' | 'unconfirmed';
-
-export const loginPathAfterSignOut = (outcome: SignOutOutcome): string =>
-  outcome === 'ended' ? '/login' : `/login?signOut=${outcome}`;
-
-/** The outcome in the login page's `signOut` parameter. */
-export const signOutOutcome = (value: string | null | undefined): SignOutOutcome =>
-  value === 'failed' || value === 'unconfirmed' ? value : 'ended';
-
 /** Where to go after a sign-in, from the login page's `next` parameter. */
 export const pathAfterSignIn = (next: string | null | undefined): string => appPath(next) ?? START;

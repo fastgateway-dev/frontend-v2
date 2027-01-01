@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import LoginPage from './page';
+import { AuthGuard } from '@/components/features/auth-guard';
 import { useAuthStore } from '@/stores/auth';
 import { authApi, clearTokens, endSession, exchangeProxyJwt, refreshSession, ssoApi } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
@@ -275,8 +276,32 @@ describe('after a sign-out that failed', () => {
   const MAY_BE_SIGNED_IN = 'You may still be signed in';
 
   beforeEach(() => {
-    window.localStorage.setItem('fg_signed_out', '1');
-    query = 'signOut=failed';
+    window.localStorage.setItem('fg_signed_out', 'failed');
+  });
+
+  // A reload and a second tab start like this too: with the flag and no more.
+  it.each(['', 'next=%2Fprojects%2Fp1%2Fdomains', 'passwordChanged=1'])('warns at any address (%j)', async (search) => {
+    query = search;
+
+    await open();
+
+    expect(screen.getByRole('heading', { name: MAY_BE_SIGNED_IN })).toBeInTheDocument();
+    expect(button('Try again')).toBeEnabled();
+    expect(screen.queryByText(SIGNED_OUT)).toBeNull();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('warns after someone opens a page of the app', async () => {
+    refresh.mockResolvedValue(ok);
+    const { unmount } = await act(async () => render(<AuthGuard>the page</AuthGuard>));
+    expect(router.replace).toHaveBeenCalledWith(expect.stringMatching(/^\/login/));
+    expect(screen.queryByText('the page')).toBeNull();
+    unmount();
+
+    await open();
+
+    expect(screen.getByText(MAY_BE_SIGNED_IN)).toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it('says so instead of claiming it worked, and offers every way to sign in', async () => {
@@ -307,29 +332,32 @@ describe('after a sign-out that failed', () => {
     expect(screen.getByRole('heading', { name: SIGNED_OUT })).toBeInTheDocument();
     expect(document.activeElement).toHaveTextContent(SIGNED_OUT);
     expect(screen.queryByText(MAY_BE_SIGNED_IN)).toBeNull();
-    expect(screen.queryByText(/Other browsers/)).toBeNull();
-    // So that a reload shows the same.
-    expect(router.replace.mock.calls).toEqual([['/login']]);
+    expect(window.localStorage.getItem('fg_signed_out')).toBe('1');
+    expect(router.replace).not.toHaveBeenCalled();
   });
 
-  it('says only what is known when the retry finds no session in this browser', async () => {
+  // As after a 500: this browser is signed out, the others may not be.
+  it('claims no more than is known when the retry finds no session in this browser', async () => {
     end.mockResolvedValue('no_session');
     await open();
 
     await click('Try again');
 
-    expect(screen.getByText(/Other browsers may still be signed in/)).toBeInTheDocument();
-    expect(screen.queryByText(MAY_BE_SIGNED_IN)).toBeNull();
-    expect(router.replace.mock.calls).toEqual([['/login?signOut=unconfirmed']]);
+    expect(screen.getByRole('alert')).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent('in this browser or in others');
+    expect(screen.getByRole('alert')).toHaveTextContent('sign in and sign out again');
+    expect(screen.queryByText(SIGNED_OUT)).toBeNull();
+    expect(window.localStorage.getItem('fg_signed_out')).toBe('failed');
   });
 
-  it('keeps saying that after a reload', async () => {
-    query = 'signOut=unconfirmed';
+  it('shows the signed-out page when another tab finished the sign-out', async () => {
     await open();
+    window.localStorage.setItem('fg_signed_out', '1');
+    end.mockResolvedValue('no_session');
+
+    await click('Try again');
 
     expect(screen.getByText(SIGNED_OUT)).toBeInTheDocument();
-    expect(screen.getByText(/Other browsers may still be signed in/)).toBeInTheDocument();
-    expect(button('Try again')).toBeNull();
   });
 
   it('blocks the other ways while it signs out', async () => {
@@ -362,27 +390,6 @@ describe('after a sign-out that failed', () => {
 
     expect(window.localStorage.getItem('fg_signed_out')).toBeNull();
     expect(router.replace).toHaveBeenCalledWith('/projects');
-  });
-
-  it.each(['signOut=failed', 'signOut=unconfirmed'])('means nothing without the flag (%s)', async (search) => {
-    window.localStorage.clear();
-    query = search;
-
-    await open();
-
-    expect(refresh).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(MAY_BE_SIGNED_IN)).toBeNull();
-    expect(screen.queryByText(/Other browsers/)).toBeNull();
-    expect(button('Sign In')).toBeEnabled();
-  });
-
-  it.each(['signOut=1', 'signOut=toString'])('ignores any other value (%s)', async (search) => {
-    query = search;
-
-    await open();
-
-    expect(screen.getByText(SIGNED_OUT)).toBeInTheDocument();
-    expect(screen.queryByText(MAY_BE_SIGNED_IN)).toBeNull();
   });
 });
 

@@ -11,8 +11,13 @@ import {
   watchSession,
 } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
-import { loginPathAfterSignOut, type SignOutOutcome } from '@/lib/utils/login-path';
-import { clearSignedOut, isSignedOut, markSignedOut } from '@/lib/utils/signed-out-flag';
+import {
+  clearSignedOut,
+  isSignedOut,
+  markSignedOut,
+  markSignOutFailed,
+  signOutState,
+} from '@/lib/utils/signed-out-flag';
 import { usePermissionsStore } from './permissions';
 
 export const CANT_CHECK_SIGN_IN = "Can't check your sign-in";
@@ -33,12 +38,12 @@ interface AuthState extends SignInState {
   /** Starts the session. The caller then leaves with a full page load. */
   login: (username: string, password: string) => Promise<void>;
   /**
-   * Signs out and leaves for the login page with a full page load, which also
-   * says whether the server could end the session.
+   * Signs out and leaves for the login page with a full page load. The
+   * signed-out flag says whether the server could end the session.
    */
   logout: () => Promise<void>;
   /** Repeats a sign-out that failed, from the login page. Never rejects. */
-  retrySignOut: () => Promise<SignOutOutcome>;
+  retrySignOut: () => Promise<void>;
   /**
    * Finds out who is signed in, and signs in with the access proxy's JWT when
    * nobody is. Calls at the same time share one run. Never rejects.
@@ -101,6 +106,23 @@ const findSession = async (): Promise<SignInState | null> => {
 const isUnauthorized = (error: unknown) =>
   (error as { response?: { status?: number } } | null)?.response?.status === 401;
 
+/**
+ * Ends the session and sets the signed-out flag. The flag says "failed" until
+ * the server has confirmed the sign-out, also when the tab is closed before.
+ */
+const signOut = async (isRetry: boolean): Promise<void> => {
+  const before = signOutState();
+  // A retry that finds "done" comes after another tab has finished the sign-out.
+  if (!isRetry || before !== 'done') markSignOutFailed();
+  const result = await endSession();
+  // After a failure, having no session here doesn't show that the sessions in
+  // other browsers ended.
+  const hasFailedBefore = isRetry || before === 'failed';
+  if (result === 'ended' || (result === 'no_session' && !hasFailedBefore)) {
+    markSignedOut();
+  }
+};
+
 /** Returns null when a sign-out overtook the check: then there is nothing to change. */
 const findSignInState = async (): Promise<SignInState | null> => {
   let refused = false;
@@ -157,21 +179,17 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
 
     logout: async () => {
-      // First, so that no tab signs in again while the request runs.
-      markSignedOut();
-      const result = await endSession();
+      await signOut(false);
       usePermissionsStore.getState().clearCache();
       // Loading, not signed out: the guard must not navigate by itself while
       // the browser is leaving.
       set({ ...SIGNED_OUT, isLoading: true });
-      loadPage(loginPathAfterSignOut(result === 'failed' ? 'failed' : 'ended'));
+      loadPage('/login');
     },
 
     retrySignOut: async () => {
-      markSignedOut();
-      const result = await endSession();
+      await signOut(true);
       set(SIGNED_OUT);
-      return result === 'no_session' ? 'unconfirmed' : result;
     },
 
     checkAuth: () => {

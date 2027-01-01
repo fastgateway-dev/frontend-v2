@@ -9,8 +9,8 @@ import { Button, Input, Card, CardContent } from '@/components/ui';
 import { CheckingSignIn } from '@/components/features/sign-in-check';
 import { ssoApi } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
-import { loginPathAfterSignOut, pathAfterSignIn, signOutOutcome, type SignOutOutcome } from '@/lib/utils/login-path';
-import { isSignedOut } from '@/lib/utils/signed-out-flag';
+import { pathAfterSignIn } from '@/lib/utils/login-path';
+import { signOutState, type SignOutState } from '@/lib/utils/signed-out-flag';
 import type { SSOPublicConfig } from '@/types';
 
 interface LoginForm {
@@ -41,28 +41,26 @@ function LoginContent() {
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [ssoConfig, setSSOConfig] = useState<SSOPublicConfig | null>(null);
-  // Whether the person had signed out when the page opened. null until the
-  // browser's storage has been read, which the server can't do.
-  const [signedOut, setSignedOut] = useState<boolean | null>(null);
+  // Whether the person had signed out when the page opened, or after a retry.
+  // null until the browser's storage has been read, which the server can't do.
+  const [signOut, setSignOut] = useState<SignOutState | null>(null);
   // What the person last asked for with a button above the form.
   const [asked, setAsked] = useState<'signIn' | 'signOut' | null>(null);
   const [isAsking, setIsAsking] = useState(false);
-  const [retriedSignOut, setRetriedSignOut] = useState<SignOutOutcome | null>(null);
   const notice = useRef<HTMLDivElement>(null);
 
   const ssoError = searchParams?.get('error');
   const passwordChanged = searchParams?.get('passwordChanged') === '1';
-  const signOut = signedOut ? (retriedSignOut ?? signOutOutcome(searchParams?.get('signOut'))) : null;
   const nextPath = pathAfterSignIn(searchParams?.get('next'));
 
   // After a sign-out or a password change, nothing happens by itself.
-  const mayCheck = signedOut === false && !passwordChanged;
+  const mayCheck = signOut === 'none' && !passwordChanged;
   const mayLeave = mayCheck || asked === 'signIn';
 
   const { register, handleSubmit, formState: { errors } } = useForm<LoginForm>();
 
   useEffect(() => {
-    setSignedOut(isSignedOut());
+    setSignOut(signOutState());
     ssoApi.getPublicConfig().then(setSSOConfig).catch(() => {});
   }, []);
 
@@ -95,13 +93,9 @@ function LoginContent() {
   const askToSignOut = async () => {
     setAsked('signOut');
     setIsAsking(true);
-    const outcome = await retrySignOut();
-    setRetriedSignOut(outcome);
+    await retrySignOut();
+    setSignOut(signOutState());
     setIsAsking(false);
-    if (outcome !== 'failed') {
-      // So that a reload shows the same.
-      router.replace(loginPathAfterSignOut(outcome));
-    }
   };
 
   const onSubmit = async (data: LoginForm) => {
@@ -121,10 +115,11 @@ function LoginContent() {
     window.location.href = ssoApi.getAuthorizeUrl();
   };
 
-  if (signedOut === null || (mayCheck && isLoading) || (mayLeave && isAuthenticated)) {
+  if (signOut === null || (mayCheck && isLoading) || (mayLeave && isAuthenticated)) {
     return <CheckingSignIn />;
   }
 
+  const signedOut = signOut !== 'none';
   const problem = signInError ?? (unavailable ? CANT_CHECK_SIGN_IN : null);
   const warning =
     problem !== null
@@ -132,7 +127,9 @@ function LoginContent() {
       : signOut === 'failed'
         ? {
             title: 'You may still be signed in',
-            text: 'The server could not end your session.',
+            // Has to hold in both cases: this browser's session may be valid,
+            // or it has ended and only the other browsers' may be.
+            text: 'The server did not confirm that your sessions ended, in this browser or in others. If trying again does not help, sign in and sign out again.',
             tryAgain: askToSignOut,
           }
         : null;
@@ -193,12 +190,6 @@ function LoginContent() {
             {!warning && (signedOut || didNotSignIn) && (
               <div ref={notice} tabIndex={-1} className="mb-4 text-center focus:outline-none">
                 {signedOut && <h2 className="text-lg font-semibold text-gray-900">{"You're signed out"}</h2>}
-                {signOut === 'unconfirmed' && (
-                  <p className="mt-2 text-sm text-gray-600">
-                    This browser is signed out. Other browsers may still be signed in. To end those sessions, sign in
-                    and sign out again.
-                  </p>
-                )}
                 {didNotSignIn && <p className="mt-2 text-sm text-gray-600">{DID_NOT_SIGN_IN}</p>}
               </div>
             )}

@@ -78,7 +78,7 @@ beforeEach(() => {
 
 const FLAG = 'fg_signed_out';
 const flag = () => window.localStorage.getItem(FLAG);
-const setFlag = () => window.localStorage.setItem(FLAG, '1');
+const setFlag = (value = '1') => window.localStorage.setItem(FLAG, value);
 
 describe('checkAuth', () => {
   it('signs in with a refreshed session', async () => {
@@ -128,8 +128,8 @@ describe('checkAuth', () => {
     });
 
     // A flag next to a live cookie means that a sign-out failed.
-    it('asks for nothing at all with the signed-out flag', async () => {
-      setFlag();
+    it.each(['1', 'failed', 'unknown'])('asks for nothing at all with the signed-out flag (%s)', async (value) => {
+      setFlag(value);
 
       await store().checkAuth();
 
@@ -137,7 +137,7 @@ describe('checkAuth', () => {
       expect(getPublicConfig).not.toHaveBeenCalled();
       expect(exchange).not.toHaveBeenCalled();
       expect(store()).toMatchObject(signedOut);
-      expect(flag()).toBe('1');
+      expect(flag()).toBe(value);
     });
 
     it('does not exchange when another tab signs out meanwhile', async () => {
@@ -309,10 +309,10 @@ describe('checkAuth', () => {
 });
 
 it.each([
-  ['ended', '/login'],
-  ['no_session', '/login'],
-  ['failed', '/login?signOut=failed'],
-])('logout leaves with a full page load when the result is %s', async (result, path) => {
+  ['ended', '1'],
+  ['no_session', '1'],
+  ['failed', 'failed'],
+])('logout leaves with a full page load and remembers the result (%s)', async (result, value) => {
   setAccessToken(tokenOf('ana'));
   useAuthStore.setState({ user: ana, isAuthenticated: true, isLoading: false });
   end.mockImplementation(ends(result));
@@ -322,50 +322,80 @@ it.each([
   expect(getAccessToken()).toBeNull();
   expect(store()).toMatchObject({ user: null, isAuthenticated: false });
   expect(usePermissionsStore.getState().permissionsCache).toEqual({});
-  expect((loadPage as jest.Mock).mock.calls).toEqual([[path]]);
+  expect((loadPage as jest.Mock).mock.calls).toEqual([['/login']]);
+  expect(flag()).toBe(value);
+});
+
+// This tab still held a session when the sign-out failed in another one.
+it('logout does not end the warning of another tab without a confirmation', async () => {
+  setFlag('failed');
+  end.mockImplementation(ends('no_session'));
+  await store().logout();
+  expect(flag()).toBe('failed');
+
+  end.mockImplementation(ends('ended'));
+  await store().logout();
   expect(flag()).toBe('1');
 });
 
-// A refused refresh after a failure says only that this browser has no session.
-it.each([
-  ['ended', 'ended'],
-  ['no_session', 'unconfirmed'],
-  ['failed', 'failed'],
-])('retrySignOut stays on the page and turns %s into %s', async (result, outcome) => {
-  end.mockImplementation(ends(result));
+// Another person signed out in another tab, and this tab still held a session.
+it('logout that fails warns although an earlier sign-out had finished', async () => {
+  setFlag('1');
+  end.mockImplementation(ends('failed'));
 
-  await expect(store().retrySignOut()).resolves.toBe(outcome);
+  await store().logout();
 
-  expect(flag()).toBe('1');
-  expect(loadPage).not.toHaveBeenCalled();
-  expect(store()).toMatchObject({ user: null, isAuthenticated: false });
+  expect(flag()).toBe('failed');
 });
 
-it('logout sets the flag before it asks the backend, so no tab signs in meanwhile', async () => {
-  let during: string | null = null;
+it('logout counts as failed until the server has answered, also in other tabs', async () => {
+  const during: (string | null)[] = [];
   end.mockImplementation(async () => {
-    during = flag();
+    during.push(flag());
     return 'ended';
   });
 
   await store().logout();
 
-  expect(during).toBe('1');
+  expect(during).toEqual(['failed']);
 });
 
-it('a password sign-in clears the flag, a refused one does not', async () => {
-  setFlag();
+it.each([
+  ['failed', 'ended', '1'],
+  ['failed', 'failed', 'failed'],
+  // Says only that this browser has no session, not that the others ended.
+  ['failed', 'no_session', 'failed'],
+  // Another tab has finished the sign-out meanwhile.
+  ['1', 'no_session', '1'],
+  ['1', 'failed', '1'],
+  // Another tab has signed in meanwhile.
+  [null, 'failed', 'failed'],
+  // A sign-in from the warning was tried and did not work.
+  [null, 'no_session', 'failed'],
+])('retrySignOut with the flag at %s: %s leaves it at %s', async (before, result, value) => {
+  if (before) setFlag(before);
+  end.mockImplementation(ends(result));
+
+  await store().retrySignOut();
+
+  expect(flag()).toBe(value);
+  expect(loadPage).not.toHaveBeenCalled();
+  expect(store()).toMatchObject({ user: null, isAuthenticated: false });
+});
+
+it.each(['1', 'failed'])('a password sign-in clears the flag (%s), a refused one does not', async (value) => {
+  setFlag(value);
   api.login.mockRejectedValueOnce({ response: { status: 401 } });
   await expect(store().login('ana', 'wrong')).rejects.toBeDefined();
-  expect(flag()).toBe('1');
+  expect(flag()).toBe(value);
 
   api.login.mockResolvedValueOnce({} as never);
   await store().login('ana', 'example-password');
   expect(flag()).toBeNull();
 });
 
-it('signInAgain clears the flag and checks', async () => {
-  setFlag();
+it.each(['1', 'failed'])('signInAgain clears the flag (%s) and checks', async (value) => {
+  setFlag(value);
   refresh.mockResolvedValue({ status: 'signed_out' });
   exchange.mockImplementation(gives('ana'));
 
