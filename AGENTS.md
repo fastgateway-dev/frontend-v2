@@ -155,7 +155,8 @@ import { Button, Card, CardContent, Badge, Modal, Input, Select } from '@/compon
 
 ## Authentication
 
-- JWT tokens stored in localStorage via `src/lib/api/client.ts`
+- No token is stored in the browser's storage. `src/lib/api/client.ts` keeps the access token in memory; the refresh token is an HttpOnly cookie that scripts can't read
+- A request is sent only for the person who was signed in when it was made. If another tab signs in as someone else, the app reloads
 - `AuthGuard` component protects routes requiring authentication
 - Auth state managed by Zustand store in `src/stores/auth.ts`
 - Token refresh handled automatically by axios interceptor

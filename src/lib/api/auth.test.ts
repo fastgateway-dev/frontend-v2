@@ -3,6 +3,11 @@ import { AxiosError } from 'axios';
 import { authApi } from './auth';
 import apiClient, { clearTokens, getAccessToken, setAccessToken } from './client';
 
+const tokenOf = (userId: string, n: number) =>
+  ['header', Buffer.from(JSON.stringify({ userId, n })).toString('base64url'), 'signature'].join('.');
+const before = tokenOf('a', 1);
+const after = tokenOf('a', 2);
+
 const input = { currentPassword: 'Old-pass1', newPassword: 'New-pass1' };
 
 function answer(status: number, data: unknown) {
@@ -15,15 +20,15 @@ function answer(status: number, data: unknown) {
 }
 
 describe('authApi.changePassword', () => {
-  beforeEach(() => setAccessToken('before'));
+  beforeEach(() => setAccessToken(before));
   afterEach(() => clearTokens());
 
   it('keeps the new access token on 200', async () => {
-    answer(200, { accessToken: 'after' });
+    answer(200, { accessToken: after });
 
     await expect(authApi.changePassword(input)).resolves.toEqual({ signedOut: false });
 
-    expect(getAccessToken()).toBe('after');
+    expect(getAccessToken()).toBe(after);
   });
 
   it('drops the access token on 204 and says the session ended', async () => {
@@ -41,6 +46,6 @@ describe('authApi.changePassword', () => {
       response: { status, data: { error: 'try again' } },
     });
 
-    expect(getAccessToken()).toBe('before');
+    expect(getAccessToken()).toBe(before);
   });
 });

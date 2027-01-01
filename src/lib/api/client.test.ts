@@ -6,6 +6,15 @@ import { AxiosError } from 'axios';
 // be stubbed.
 let postSpy: jest.SpyInstance;
 
+// An access token as the backend issues it. Only the payload matters here;
+// `n` tells two tokens of one person apart.
+const tokenOf = (userId: string, n = 1) =>
+  ['header', Buffer.from(JSON.stringify({ userId, username: 'Zoë', n })).toString('base64url'), 'signature'].join('.');
+const A = tokenOf('a');
+const A2 = tokenOf('a', 2);
+const B = tokenOf('b');
+const B2 = tokenOf('b', 2);
+
 function loadClient() {
   let mod!: typeof import('./client');
   jest.isolateModules(() => {
@@ -63,30 +72,30 @@ describe('api client tokens', () => {
   it('keeps the access token in memory only', () => {
     const client = loadClient();
 
-    client.setAccessToken('abc');
+    client.setAccessToken(A);
 
-    expect(client.getAccessToken()).toBe('abc');
+    expect(client.getAccessToken()).toBe(A);
     expect(window.localStorage.length).toBe(0);
   });
 
   it('retries a 401 once with a refreshed token', async () => {
     const client = loadClient();
     const api = client.default;
-    client.setAccessToken('expired');
-    postSpy.mockResolvedValue({ data: { accessToken: 'fresh' } });
+    client.setAccessToken(A);
+    postSpy.mockResolvedValue({ data: { accessToken: A2 } });
 
     const seen: (string | undefined)[] = [];
     const adapter: AxiosAdapter = (config) => {
       const auth = config.headers.Authorization as string | undefined;
       seen.push(auth);
-      return auth === 'Bearer fresh' ? respond(config, 200, { ok: true }) : respond(config, 401, {});
+      return auth === `Bearer ${A2}` ? respond(config, 200, { ok: true }) : respond(config, 401, {});
     };
     api.defaults.adapter = adapter;
 
     const res = await api.get('/projects');
 
     expect(res.data).toEqual({ ok: true });
-    expect(seen).toEqual(['Bearer expired', 'Bearer fresh']);
+    expect(seen).toEqual([`Bearer ${A}`, `Bearer ${A2}`]);
   });
 
   it('does not refresh on a failed login', async () => {
@@ -102,8 +111,8 @@ describe('api client tokens', () => {
   it('authorizedFetch gets a token first and retries once on 401', async () => {
     const client = loadClient();
     postSpy
-      .mockResolvedValueOnce({ data: { accessToken: 'first' } })
-      .mockResolvedValueOnce({ data: { accessToken: 'second' } });
+      .mockResolvedValueOnce({ data: { accessToken: A } })
+      .mockResolvedValueOnce({ data: { accessToken: A2 } });
     const fetchMock = jest
       .fn()
       .mockResolvedValueOnce({ status: 401 } as Response)
@@ -114,13 +123,13 @@ describe('api client tokens', () => {
 
     expect(res.status).toBe(200);
     const auths = fetchMock.mock.calls.map(([, init]) => new Headers(init.headers).get('Authorization'));
-    expect(auths).toEqual(['Bearer first', 'Bearer second']);
+    expect(auths).toEqual([`Bearer ${A}`, `Bearer ${A2}`]);
   });
 
   it('authorizedFetch returns the 401 response when the refresh is not ok', async () => {
     for (const failure of [httpError(401), httpError(503)]) {
       const client = loadClient();
-      client.setAccessToken('expired');
+      client.setAccessToken(A);
       postSpy.mockRejectedValue(failure);
       const refused = { status: 401 } as Response;
       const fetchMock = jest.fn().mockResolvedValue(refused);
@@ -139,18 +148,18 @@ describe('api client tokens', () => {
   ] as const)('%s', (name, url) => {
     it('returns and keeps the access token on 200, and nothing else from the body', async () => {
       const client = loadClient();
-      postSpy.mockResolvedValue({ data: { accessToken: 'fresh', refreshToken: 'secret' } });
+      postSpy.mockResolvedValue({ data: { accessToken: A2, refreshToken: 'secret' } });
 
-      await expect(client[name]()).resolves.toEqual({ status: 'ok', accessToken: 'fresh' });
+      await expect(client[name]()).resolves.toEqual({ status: 'ok', accessToken: A2 });
 
       // No body: the credential is the cookie or the proxy's header.
       expect(postSpy.mock.calls).toEqual([[url]]);
-      expect(client.getAccessToken()).toBe('fresh');
+      expect(client.getAccessToken()).toBe(A2);
     });
 
     it('is signed_out on 401 and drops the access token', async () => {
       const client = loadClient();
-      client.setAccessToken('stale');
+      client.setAccessToken(A);
       postSpy.mockRejectedValue(httpError(401));
 
       await expect(client[name]()).resolves.toEqual({ status: 'signed_out' });
@@ -165,7 +174,7 @@ describe('api client tokens', () => {
       ['a network error', networkError()],
     ])('is unavailable on %s, and drops the access token', async (_label, failure) => {
       const client = loadClient();
-      client.setAccessToken('stale');
+      client.setAccessToken(A);
       postSpy.mockRejectedValue(failure);
 
       await expect(client[name]()).resolves.toEqual({ status: 'unavailable' });
@@ -174,9 +183,9 @@ describe('api client tokens', () => {
     });
 
     // A proxy can answer with its own login page and status 200.
-    it.each([['<html></html>'], [{}], [null]])('is unavailable on a 200 without a token (%j)', async (data) => {
+    it.each([['<html></html>'], [{}], [null], [{ accessToken: 'unreadable' }]])('is unavailable on a 200 without a usable token (%j)', async (data) => {
       const client = loadClient();
-      client.setAccessToken('stale');
+      client.setAccessToken(A);
       postSpy.mockResolvedValue({ data });
 
       await expect(client[name]()).resolves.toEqual({ status: 'unavailable' });
@@ -186,13 +195,13 @@ describe('api client tokens', () => {
 
     it('shares one request between concurrent callers', async () => {
       const client = loadClient();
-      postSpy.mockResolvedValue({ data: { accessToken: 'fresh' } });
+      postSpy.mockResolvedValue({ data: { accessToken: A2 } });
 
       const results = await Promise.all([client[name](), client[name]()]);
 
       expect(results).toEqual([
-        { status: 'ok', accessToken: 'fresh' },
-        { status: 'ok', accessToken: 'fresh' },
+        { status: 'ok', accessToken: A2 },
+        { status: 'ok', accessToken: A2 },
       ]);
       expect(postSpy).toHaveBeenCalledTimes(1);
     });
@@ -219,10 +228,10 @@ describe('api client tokens', () => {
 
     it('asks again after a failure', async () => {
       const client = loadClient();
-      postSpy.mockRejectedValueOnce(httpError(503)).mockResolvedValueOnce({ data: { accessToken: 'fresh' } });
+      postSpy.mockRejectedValueOnce(httpError(503)).mockResolvedValueOnce({ data: { accessToken: A2 } });
 
       await expect(client[name]()).resolves.toEqual({ status: 'unavailable' });
-      await expect(client[name]()).resolves.toEqual({ status: 'ok', accessToken: 'fresh' });
+      await expect(client[name]()).resolves.toEqual({ status: 'ok', accessToken: A2 });
     });
   });
 
@@ -235,7 +244,7 @@ describe('api client tokens', () => {
 
   it('exchangeProxyJwt is denied on 403, with the reason from the body', async () => {
     const client = loadClient();
-    client.setAccessToken('stale');
+    client.setAccessToken(A);
     postSpy.mockRejectedValue(httpError(403, { error: 'account is deactivated' }));
 
     await expect(client.exchangeProxyJwt()).resolves.toEqual({
@@ -263,7 +272,7 @@ describe('api client tokens', () => {
       window.localStorage.setItem('fg_signed_out', '1');
       const client = loadClient();
       const location = stubLocation('/projects');
-      client.setAccessToken('expired');
+      client.setAccessToken(A);
       postSpy.mockRejectedValue(failure);
       const adapter = jest.fn((config: InternalAxiosRequestConfig) => respond(config, 401, {}));
       client.default.defaults.adapter = adapter;
@@ -296,5 +305,415 @@ describe('api client tokens', () => {
     await expect(client.default.post('/auth/proxy-jwt')).rejects.toBeInstanceOf(AxiosError);
 
     expect(postSpy).not.toHaveBeenCalled();
+  });
+
+  it('loads where the browser blocks storage', () => {
+    jest.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError');
+    });
+
+    expect(() => loadClient()).not.toThrow();
+  });
+
+  describe('whose session a request uses', () => {
+    type Client = ReturnType<typeof loadClient>;
+
+    // Answers each refresh when the test says so.
+    function deferRefreshes() {
+      const pending: { resolve: (token: string) => void; reject: (error: AxiosError) => void }[] = [];
+      postSpy.mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            pending.push({ resolve: (accessToken) => resolve({ data: { accessToken } }), reject });
+          })
+      );
+      return pending;
+    }
+
+    // Records the Authorization of every send. Only tokens in `valid` pass.
+    function serveAxios(client: Client, valid: string[]) {
+      const sends: (string | undefined)[] = [];
+      client.default.defaults.adapter = (config) => {
+        const auth = config.headers.Authorization as string | undefined;
+        sends.push(auth);
+        return respond(config, valid.some((token) => auth === `Bearer ${token}`) ? 200 : 401, {});
+      };
+      return sends;
+    }
+
+    function serveFetch(valid: string[]) {
+      const sends: (string | null)[] = [];
+      global.fetch = jest.fn(async (_input, init) => {
+        const auth = new Headers(init?.headers).get('Authorization');
+        sends.push(auth);
+        return { status: valid.some((token) => auth === `Bearer ${token}`) ? 200 : 401 } as Response;
+      });
+      return sends;
+    }
+
+    const settle = () => new Promise((resolve) => setTimeout(resolve));
+    const is401 = { response: { status: 401 } };
+
+    describe('when another tab signed in as someone else', () => {
+      it('does not repeat an axios request, and loads the app afresh', async () => {
+        const client = loadClient();
+        const location = stubLocation('/projects/p1');
+        client.setAccessToken(A);
+        const sends = serveAxios(client, [B]);
+        postSpy.mockResolvedValue({ data: { accessToken: B } });
+
+        await expect(client.default.put('/routes/1', { by: 'a' })).rejects.toMatchObject(is401);
+
+        expect(sends).toEqual([`Bearer ${A}`]);
+        expect(location.href).toBe('/');
+        expect(client.getAccessToken()).toBeNull();
+      });
+
+      it('does not repeat an authorizedFetch, and loads the app afresh', async () => {
+        const client = loadClient();
+        const location = stubLocation('/projects/p1');
+        client.setAccessToken(A);
+        const sends = serveFetch([B]);
+        postSpy.mockResolvedValue({ data: { accessToken: B } });
+
+        await expect(client.authorizedFetch('/x', { method: 'POST' })).resolves.toMatchObject({ status: 401 });
+
+        expect(sends).toEqual([`Bearer ${A}`]);
+        expect(location.href).toBe('/');
+      });
+
+      it('remembers the person through an unavailable refresh', async () => {
+        const client = loadClient();
+        const location = stubLocation('/projects/p1');
+        client.setAccessToken(A);
+        postSpy.mockRejectedValueOnce(httpError(503)).mockResolvedValue({ data: { accessToken: B } });
+        await client.refreshSession();
+        expect(location.href).toBe('/projects/p1');
+
+        const axiosSends = serveAxios(client, [B]);
+        await expect(client.default.put('/routes/1', {})).rejects.toMatchObject(is401);
+        expect(axiosSends).toEqual([undefined]);
+        expect(location.href).toBe('/');
+
+        const fetchSends = serveFetch([B]);
+        await expect(client.authorizedFetch('/x', { method: 'POST' })).rejects.toThrow('different person');
+        expect(fetchSends).toEqual([]);
+      });
+
+      it('treats an unreadable token as someone else', async () => {
+        for (const unreadable of ['x', 'a.b.c', `h.${Buffer.from('{"userId":7}').toString('base64url')}.s`]) {
+          const client = loadClient();
+          const location = stubLocation('/projects');
+          client.setAccessToken(A);
+          const sends = serveAxios(client, [unreadable]);
+          postSpy.mockResolvedValue({ data: { accessToken: unreadable } });
+
+          await expect(client.default.put('/routes/1', {})).rejects.toMatchObject(is401);
+
+          expect(sends).toEqual([`Bearer ${A}`]);
+          expect(location.href).toBe('/');
+          restoreLocation();
+        }
+      });
+
+      it('does not load again after the fresh load, whatever token it gets', async () => {
+        for (const token of [B, 'unreadable']) {
+          const client = loadClient();
+          const location = stubLocation('/projects');
+          postSpy.mockResolvedValue({ data: { accessToken: token } });
+
+          await client.refreshSession();
+
+          expect(location.href).toBe('/projects');
+          restoreLocation();
+        }
+      });
+
+      it.each(['/login', '/login/callback'])('takes the new session on %s without loading again', async (path) => {
+        const client = loadClient();
+        const location = stubLocation(path);
+        client.setAccessToken(A);
+        const sends = serveAxios(client, [B]);
+        postSpy.mockResolvedValue({ data: { accessToken: B } });
+
+        // A request made for the first person is still not repeated.
+        await expect(client.default.put('/routes/1', {})).rejects.toMatchObject(is401);
+        expect(sends).toEqual([`Bearer ${A}`]);
+
+        await client.default.get('/auth/me');
+        expect(sends).toEqual([`Bearer ${A}`, `Bearer ${B}`]);
+        expect(location.href).toBe(path);
+      });
+    });
+
+    describe('when someone else signed in on this tab', () => {
+      it('a late 401 is neither repeated nor refreshed', async () => {
+        const client = loadClient();
+        const location = stubLocation('/projects');
+        client.setAccessToken(A);
+        const sends: unknown[] = [];
+        let refuse = () => {};
+        client.default.defaults.adapter = (config) => {
+          sends.push(config.headers.Authorization);
+          return new Promise((_, reject) => {
+            refuse = () => respond(config, 401, {}).catch(reject);
+          });
+        };
+        const save = client.default.put('/routes/1', {});
+
+        client.clearTokens();
+        client.setAccessToken(B);
+        refuse();
+
+        await expect(save).rejects.toMatchObject(is401);
+        expect(sends).toEqual([`Bearer ${A}`]);
+        expect(postSpy).not.toHaveBeenCalled();
+        expect(client.getAccessToken()).toBe(B);
+        expect(location.href).toBe('/projects');
+      });
+
+      it('a late 401 does not join the refresh of the new person', async () => {
+        const client = loadClient();
+        stubLocation('/projects');
+        client.setAccessToken(A);
+        const sends = serveAxios(client, []);
+        const refreshes = deferRefreshes();
+        let refuse = () => {};
+        const answer = client.default.defaults.adapter as AxiosAdapter;
+        client.default.defaults.adapter = (config) =>
+          new Promise((resolve, reject) => {
+            refuse = () => answer(config).then(resolve, reject);
+          });
+        const save = client.default.put('/routes/1', {});
+
+        client.clearTokens();
+        client.setAccessToken(B);
+        const refresh = client.refreshSession();
+        refuse();
+        await expect(save).rejects.toMatchObject(is401);
+        refreshes[0].resolve(B2);
+
+        await expect(refresh).resolves.toEqual({ status: 'ok', accessToken: B2 });
+        expect(refreshes).toHaveLength(1);
+        expect(sends).toEqual([`Bearer ${A}`]);
+      });
+
+      it('an authorizedFetch that gets a late 401 is neither repeated nor refreshed', async () => {
+        const client = loadClient();
+        client.setAccessToken(A);
+        const sends: unknown[] = [];
+        let refuse = () => {};
+        global.fetch = jest.fn((_input, init) => {
+          sends.push(new Headers(init?.headers).get('Authorization'));
+          return new Promise<Response>((resolve) => {
+            refuse = () => resolve({ status: 401 } as Response);
+          });
+        });
+        const call = client.authorizedFetch('/x', { method: 'POST' });
+
+        client.clearTokens();
+        client.setAccessToken(B);
+        refuse();
+
+        await expect(call).resolves.toMatchObject({ status: 401 });
+        expect(sends).toEqual([`Bearer ${A}`]);
+        expect(postSpy).not.toHaveBeenCalled();
+      });
+
+      it('an authorizedFetch waiting for its first token is not sent as the new person', async () => {
+        const client = loadClient();
+        client.setAccessToken(A);
+        postSpy.mockRejectedValueOnce(httpError(503));
+        await client.refreshSession();
+        const sends = serveFetch([B]);
+        const refreshes = deferRefreshes();
+        const call = client.authorizedFetch('/x', { method: 'POST' });
+
+        client.setAccessToken(B);
+        refreshes[0].resolve(A2);
+
+        await expect(call).rejects.toThrow('different person');
+        expect(sends).toEqual([]);
+      });
+    });
+
+    it('binds a request when it is made, not when the token is attached', async () => {
+      const client = loadClient();
+      client.setAccessToken(A);
+      const sends = serveAxios(client, [A]);
+
+      const save = client.default.put('/routes/1', {});
+      client.setAccessToken(B);
+      await save;
+
+      expect(sends).toEqual([`Bearer ${A}`]);
+    });
+
+    it('sends nothing under a held token that names nobody', async () => {
+      const client = loadClient();
+      client.setAccessToken('unreadable');
+      const axiosSends = serveAxios(client, ['unreadable']);
+      const fetchSends = serveFetch(['unreadable']);
+
+      await expect(client.default.get('/projects')).rejects.toThrow('different person');
+      await expect(client.authorizedFetch('/x')).rejects.toThrow('different person');
+
+      expect(axiosSends).toEqual([]);
+      expect(fetchSends).toEqual([]);
+    });
+
+    it('sends a login without the token held, so it always gets through', async () => {
+      const client = loadClient();
+      client.setAccessToken('unreadable');
+      const sends = serveAxios(client, []);
+
+      await expect(client.default.post('/auth/login', {})).rejects.toMatchObject(is401);
+
+      expect(sends).toEqual([undefined]);
+    });
+
+    it('repeats requests made before the first token of the page', async () => {
+      const client = loadClient();
+      const sends = serveAxios(client, [A]);
+      postSpy.mockResolvedValue({ data: { accessToken: A } });
+
+      await Promise.all([client.default.get('/projects'), client.default.get('/teams')]);
+
+      expect(sends).toEqual([undefined, undefined, `Bearer ${A}`, `Bearer ${A}`]);
+      expect(postSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends as the new person after a sign-out and a login', async () => {
+      const client = loadClient();
+      const location = stubLocation('/projects');
+      client.setAccessToken(A);
+      client.clearTokens();
+      client.setAccessToken(B);
+      const sends = serveAxios(client, [B2]);
+      postSpy.mockResolvedValue({ data: { accessToken: B2 } });
+
+      await client.default.get('/projects');
+
+      expect(sends).toEqual([`Bearer ${B}`, `Bearer ${B2}`]);
+      expect(location.href).toBe('/projects');
+    });
+
+    it('after a sign-out, a 401 neither refreshes nor leaves the page', async () => {
+      const client = loadClient();
+      const location = stubLocation('/profile');
+      client.setAccessToken(A);
+      client.clearTokens();
+      const sends = serveAxios(client, [B]);
+      const fetchSends = serveFetch([B]);
+
+      await expect(client.default.get('/notifications')).rejects.toMatchObject(is401);
+      await expect(client.authorizedFetch('/x')).resolves.toMatchObject({ status: 401 });
+
+      expect(sends).toEqual([undefined]);
+      expect(fetchSends).toEqual([null]);
+      expect(postSpy).not.toHaveBeenCalled();
+      expect(location.href).toBe('/profile');
+    });
+
+    describe('authorizedFetch without a token', () => {
+      it.each([401, 503])('sends once and refreshes once when the refresh gives %i', async (status) => {
+        const client = loadClient();
+        const location = stubLocation('/projects');
+        const sends = serveFetch([B]);
+        postSpy.mockRejectedValueOnce(httpError(status)).mockResolvedValue({ data: { accessToken: B } });
+
+        await expect(client.authorizedFetch('/x', { method: 'POST' })).resolves.toMatchObject({ status: 401 });
+
+        expect(sends).toEqual([null]);
+        expect(postSpy).toHaveBeenCalledTimes(1);
+        expect(location.href).toBe('/projects');
+      });
+    });
+
+    describe('a refresh that finishes after the session changed', () => {
+      // Each starts a save by A whose 401 is waiting for a refresh.
+      async function savingAsA() {
+        const client = loadClient();
+        const location = stubLocation('/projects');
+        client.setAccessToken(A);
+        const sends = serveAxios(client, []);
+        const refreshes = deferRefreshes();
+        const save = client.default.put('/routes/1', {});
+        const saved = expect(save).rejects.toMatchObject(is401);
+        await settle();
+        expect(refreshes).toHaveLength(1);
+        return { client, location, sends, refreshes, saved };
+      }
+
+      it.each([
+        ['succeeds', (r: { resolve: (t: string) => void }) => r.resolve(A2)],
+        ['is refused', (r: { reject: (e: AxiosError) => void }) => r.reject(httpError(401))],
+        ['is unavailable', (r: { reject: (e: AxiosError) => void }) => r.reject(httpError(503))],
+      ] as [string, (r: ReturnType<typeof deferRefreshes>[number]) => void][])(
+        'leaves the new session alone when it %s',
+        async (_label, finish) => {
+          const { client, location, sends, refreshes, saved } = await savingAsA();
+
+          client.clearTokens();
+          client.setAccessToken(B);
+          finish(refreshes[0]);
+          await saved;
+
+          expect(client.getAccessToken()).toBe(B);
+          expect(location.href).toBe('/projects');
+          expect(sends).toEqual([`Bearer ${A}`]);
+        }
+      );
+
+      it('puts no token back after a sign-out, and does not leave the page', async () => {
+        for (const finish of ['resolve', 'reject'] as const) {
+          const { client, location, sends, refreshes, saved } = await savingAsA();
+          const asked = client.refreshSession();
+
+          // As after a 204 password change, which then opens its own page.
+          client.clearTokens();
+          location.href = '/login?passwordChanged=1';
+          if (finish === 'resolve') refreshes[0].resolve(A2);
+          else refreshes[0].reject(httpError(401));
+          await saved;
+
+          await expect(asked).resolves.toEqual({ status: 'signed_out' });
+          expect(client.getAccessToken()).toBeNull();
+          expect(location.href).toBe('/login?passwordChanged=1');
+          expect(sends).toEqual([`Bearer ${A}`]);
+          restoreLocation();
+        }
+      });
+
+      it('tells whoever asked about the session there is now', async () => {
+        const client = loadClient();
+        const refreshes = deferRefreshes();
+        const asked = client.refreshSession();
+        client.setAccessToken(B);
+        refreshes[0].reject(httpError(401));
+
+        await expect(asked).resolves.toEqual({ status: 'ok', accessToken: B });
+      });
+
+      it('is not shared with the new session, and does not end its sharing', async () => {
+        const client = loadClient();
+        client.setAccessToken(A);
+        const refreshes = deferRefreshes();
+        const old = client.refreshSession();
+        client.setAccessToken(B);
+
+        const first = client.refreshSession();
+        refreshes[0].resolve(A2);
+        await old;
+        const second = client.refreshSession();
+        refreshes[1].resolve(B2);
+
+        await expect(Promise.all([first, second])).resolves.toEqual([
+          { status: 'ok', accessToken: B2 },
+          { status: 'ok', accessToken: B2 },
+        ]);
+        expect(refreshes).toHaveLength(2);
+      });
+    });
   });
 });
