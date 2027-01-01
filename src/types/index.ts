@@ -1183,15 +1183,19 @@ export interface ActiveHealthCheckConfig {
   unhealthyThreshold?: number;
   healthyThreshold?: number;
   type: 'HTTP' | 'TCP' | 'GRPC';
+  disableConnectionReuse?: boolean;
   http?: HTTPActiveHealthCheckConfig;
   tcp?: TCPActiveHealthCheckConfig;
   grpc?: GRPCActiveHealthCheckConfig;
 }
 
+export type HealthCheckHTTPProtocol = 'Auto' | 'HTTP1' | 'HTTP2';
+
 export interface HTTPActiveHealthCheckConfig {
   path: string;
   method?: string;
   expectedStatuses?: number[];
+  protocol?: HealthCheckHTTPProtocol;
 }
 
 export interface TCPActiveHealthCheckConfig {
@@ -1201,6 +1205,7 @@ export interface TCPActiveHealthCheckConfig {
 
 export interface GRPCActiveHealthCheckConfig {
   service?: string;
+  hostname?: string;
 }
 
 export interface HealthCheckPayload {
