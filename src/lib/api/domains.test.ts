@@ -14,3 +14,15 @@ test('detachCertificate DELETEs', async () => {
   await domainsApi.detachCertificate('p1', 'd1');
   expect(apiClient.delete).toHaveBeenCalledWith('/projects/p1/domains/d1/certificate');
 });
+
+test('updateSettings returns save warnings', async () => {
+  (apiClient.put as jest.Mock).mockResolvedValue({ data: { settings: {}, warnings: ['w1'] } });
+  const result = await domainsApi.updateSettings('p1', 'd1', {});
+  expect(apiClient.put).toHaveBeenCalledWith('/projects/p1/domains/d1/settings', {});
+  expect(result?.warnings).toEqual(['w1']);
+});
+
+test('updateSettings returns null when there are no settings', async () => {
+  (apiClient.put as jest.Mock).mockResolvedValue({ data: null });
+  await expect(domainsApi.updateSettings('p1', 'd1', {})).resolves.toBeNull();
+});

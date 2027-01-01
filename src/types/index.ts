@@ -502,6 +502,11 @@ export interface DomainSettings {
   updatedAt?: string;
 }
 
+// Response of the settings save: the saved settings plus non-blocking warnings
+export interface UpdateDomainSettingsResponse extends DomainSettings {
+  warnings?: string[];
+}
+
 export interface DomainSettingsConfig {
   clientConnection?: ClientConnectionConfig;
   clientIPDetection?: ClientIPDetectionConfig;
