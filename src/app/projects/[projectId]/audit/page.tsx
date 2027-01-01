@@ -8,6 +8,17 @@ import { Card, CardContent, Badge, Button, Modal, Input } from '@/components/ui'
 import { auditApi } from '@/lib/api';
 import type { AuditLog } from '@/types';
 
+const MAX_CLEANUP_DAYS = 36500;
+
+/**
+ * The number of days, or null when it is not a usable one. Digits only: read as
+ * a number, "1.000" is 1, and a clean-up with that can't be undone.
+ */
+const parseDays = (text: string): number | null => {
+  const days = /^\d+$/.test(text) ? Number(text) : 0;
+  return days >= 1 && days <= MAX_CLEANUP_DAYS ? days : null;
+};
+
 export default function AuditLogPage() {
   const params = useParams();
   const projectId = params.projectId as string;
@@ -23,6 +34,7 @@ export default function AuditLogPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const pageSize = 50;
+  const days = parseDays(cleanupDays);
 
   useEffect(() => {
     loadData();
@@ -78,8 +90,7 @@ export default function AuditLogPage() {
   };
 
   const handleCleanup = async () => {
-    const days = parseInt(cleanupDays, 10);
-    if (isNaN(days) || days < 1) return;
+    if (days === null) return;
 
     setIsCleaning(true);
     setCleanupResult(null);
@@ -249,15 +260,17 @@ export default function AuditLogPage() {
       >
         <div className="space-y-4">
           <p className="text-gray-600">
-            This will permanently delete audit logs older than the specified number of days.
-            This action cannot be undone.
+            This will permanently delete audit logs older than{' '}
+            {days === null ? 'the specified number of' : days} days. This action cannot be undone.
           </p>
 
           <Input
+            id="cleanup-days"
             label="Delete logs older than (days)"
-            type="number"
-            min={1}
+            inputMode="numeric"
             value={cleanupDays}
+            disabled={isCleaning}
+            error={days === null ? `Use digits only, from 1 to ${MAX_CLEANUP_DAYS}, for example 1000.` : undefined}
             onChange={(e) => setCleanupDays(e.target.value)}
           />
 
@@ -278,7 +291,7 @@ export default function AuditLogPage() {
             <Button
               variant="primary"
               onClick={handleCleanup}
-              disabled={isCleaning || !cleanupDays || parseInt(cleanupDays, 10) < 1}
+              disabled={isCleaning || days === null}
               className="bg-red-600 hover:bg-red-700"
             >
               {isCleaning ? 'Deleting...' : 'Delete Old Logs'}
