@@ -27,6 +27,7 @@ import { AIChatPanel } from '@/components/AIChatPanel';
 import { AIReviewCard } from '@/components/features/ai-review-card';
 import { LabelsEditor } from '@/components/ui/labels-editor';
 import { readPrefillData, extractPrefillFormData } from '@/lib/utils/hydrate-prefill';
+import { healthCheckPrefill } from '@/lib/utils/health-check-prefill';
 import { aiApi } from '@/lib/api/ai';
 import type { AIReviewResult, AIChatContext } from '@/types';
 import { useMatcherConflictCheck } from '@/hooks/useMatcherConflictCheck';
@@ -579,6 +580,28 @@ export default function CreateRoutePage() {
       if (t.http?.connectionIdleTimeout) setHttpConnectionIdleTimeout(t.http.connectionIdleTimeout);
       if (t.http?.maxConnectionDuration) setHttpMaxConnectionDuration(t.http.maxConnectionDuration);
       if (t.http?.maxStreamDuration) setHttpMaxStreamDuration(t.http.maxStreamDuration);
+    }
+    const hc = healthCheckPrefill(prefill.backendTrafficPolicy?.healthCheck);
+    if (hc) {
+      setHcEnabled(true);
+      setHcPanicThreshold(hc.panicThreshold);
+      setHcActiveEnabled(hc.activeEnabled);
+      setHcActiveType(hc.activeType);
+      setHcActiveTimeout(hc.activeTimeout);
+      setHcActiveInterval(hc.activeInterval);
+      setHcActiveUnhealthyThreshold(hc.activeUnhealthyThreshold);
+      setHcActiveHealthyThreshold(hc.activeHealthyThreshold);
+      setHcHttpPath(hc.httpPath);
+      setHcHttpMethod(hc.httpMethod);
+      setHcHttpExpectedStatuses(hc.httpExpectedStatuses);
+      setHcTcpSendText(hc.tcpSendText);
+      setHcTcpReceiveText(hc.tcpReceiveText);
+      setHcGrpcService(hc.grpcService);
+      setHcPassiveEnabled(hc.passiveEnabled);
+      setHcPassiveConsecutiveGatewayErrors(hc.passiveConsecutiveGatewayErrors);
+      setHcPassiveConsecutive5xxErrors(hc.passiveConsecutive5xxErrors);
+      setHcPassiveInterval(hc.passiveInterval);
+      setHcPassiveBaseEjectionTime(hc.passiveBaseEjectionTime);
     }
 
     // Apply redirect fields
