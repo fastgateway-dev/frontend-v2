@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { usersApi, CreateUserInput } from '@/lib/api/users';
+import { AUTH_LABELS } from '@/lib/utils/auth-labels';
 import { User } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -177,8 +178,8 @@ export default function UsersPage() {
                     </Badge>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <Badge variant={user.authProvider === 'oidc' ? 'info' : 'default'}>
-                      {user.authProvider === 'oidc' ? 'SSO' : 'Local'}
+                    <Badge variant={AUTH_LABELS[user.authProvider ?? ''] ? 'info' : 'default'}>
+                      {AUTH_LABELS[user.authProvider ?? ''] ?? 'Local'}
                     </Badge>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">

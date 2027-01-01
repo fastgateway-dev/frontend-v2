@@ -1,28 +1,29 @@
 import apiClient from './client';
-import type { SSOPublicConfig, SSOConfig, SSOConfigInput } from '@/types';
+import { expectShape } from './expect-shape';
+import type { SSOConfig, SSOConfigInput } from '@/types';
+
+const toConfig = (data: unknown) =>
+  expectShape<SSOConfig>(
+    data,
+    (c) =>
+      typeof c.enabled === 'boolean' &&
+      typeof c.providerName === 'string' &&
+      typeof c.issuerUrl === 'string' &&
+      typeof c.clientId === 'string' &&
+      Array.isArray(c.scopes)
+  );
 
 export const ssoApi = {
-  // Public - get SSO status for login page (no auth required)
-  getPublicConfig: async (): Promise<SSOPublicConfig> => {
-    const response = await apiClient.get<SSOPublicConfig>('/auth/sso/config');
-    return response.data;
-  },
-
-  // Admin - get full SSO config (owner only)
+  // Admin - get the OIDC settings (owner only)
   getConfig: async (): Promise<SSOConfig> => {
-    const response = await apiClient.get<SSOConfig>('/settings/sso');
-    return response.data;
+    const response = await apiClient.get('/settings/sso');
+    return toConfig(response.data);
   },
 
-  // Admin - update SSO config (owner only)
+  // Admin - save the OIDC settings (owner only). The policy is in signInApi.
   updateConfig: async (input: SSOConfigInput): Promise<SSOConfig> => {
-    const response = await apiClient.put<SSOConfig>('/settings/sso', input);
-    return response.data;
-  },
-
-  // Admin - disable SSO (owner only)
-  disable: async (): Promise<void> => {
-    await apiClient.delete('/settings/sso');
+    const response = await apiClient.put('/settings/sso', input);
+    return toConfig(response.data);
   },
 
   // Get authorize URL (for SSO login redirect)

@@ -1,38 +1,41 @@
 'use client';
 
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/stores/auth';
+import { loginPathFor } from '@/lib/utils/login-path';
+import { CheckingSignIn, SignInUnavailable } from './sign-in-check';
 
 interface AuthGuardProps {
   children: ReactNode;
 }
 
+const loginPathFromHere = () => loginPathFor(window.location.pathname + window.location.search);
+
 export function AuthGuard({ children }: AuthGuardProps) {
   const router = useRouter();
-  const { isAuthenticated, isLoading, checkAuth } = useAuthStore();
+  const { isAuthenticated, isLoading, unavailable, checkAuth } = useAuthStore();
+  // Whether this guard's own check is done. Until then, a "signed out" in the
+  // store may be left from an earlier page.
+  const [isChecked, setIsChecked] = useState(false);
 
   useEffect(() => {
-    checkAuth();
+    checkAuth().then(() => setIsChecked(true));
   }, [checkAuth]);
 
+  const isSignedOut = isChecked && !isLoading && !isAuthenticated && !unavailable;
+
   useEffect(() => {
-    if (!isLoading && !isAuthenticated) {
-      router.push('/login');
+    if (isSignedOut) {
+      router.replace(loginPathFromHere());
     }
-  }, [isAuthenticated, isLoading, router]);
+  }, [isSignedOut, router]);
 
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-500" />
-      </div>
-    );
+  if (isAuthenticated) {
+    return <>{children}</>;
   }
-
-  if (!isAuthenticated) {
-    return null;
+  if (unavailable) {
+    return <SignInUnavailable onTryAgain={checkAuth} loginPath={loginPathFromHere()} />;
   }
-
-  return <>{children}</>;
+  return <CheckingSignIn />;
 }

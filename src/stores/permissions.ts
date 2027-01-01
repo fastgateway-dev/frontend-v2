@@ -33,6 +33,10 @@ const defaultPermissions: ProjectPermissions = {
   isProjectAdmin: false,
 };
 
+// Raised when the cache is cleared, so that an answer to an older request is
+// not written into the new cache.
+let cacheGeneration = 0;
+
 export const usePermissionsStore = create<PermissionsState>((set, get) => ({
   permissionsCache: {},
   isLoading: {},
@@ -62,8 +66,10 @@ export const usePermissionsStore = create<PermissionsState>((set, get) => ({
       isLoading: { ...state.isLoading, [projectId]: true },
     }));
 
+    const started = cacheGeneration;
     try {
       const permissions = await permissionsApi.getProjectPermissions(projectId);
+      if (cacheGeneration !== started) return defaultPermissions;
 
       set((state) => ({
         permissionsCache: { ...state.permissionsCache, [projectId]: permissions },
@@ -72,6 +78,7 @@ export const usePermissionsStore = create<PermissionsState>((set, get) => ({
 
       return permissions;
     } catch (error) {
+      if (cacheGeneration !== started) return defaultPermissions;
       console.error('Failed to fetch permissions:', error);
 
       set((state) => ({
@@ -83,6 +90,7 @@ export const usePermissionsStore = create<PermissionsState>((set, get) => ({
   },
 
   clearCache: () => {
+    cacheGeneration += 1;
     set({ permissionsCache: {}, isLoading: {} });
   },
 

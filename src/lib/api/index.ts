@@ -16,6 +16,7 @@ export { clientsApi } from './clients';
 export { clientAttachmentsApi } from './client-attachments';
 export { aiApi } from './ai';
 export { ssoApi } from './sso';
+export { signInApi } from './sign-in';
 export { commentsApi } from './comments';
 export { notificationsApi } from './notifications';
 export { routeVersionsApi } from './route-versions';
@@ -23,4 +24,15 @@ export { systemSettingsApi } from './systemSettings';
 export { dnsCredentialsApi } from './dns-credentials';
 export { certificateIssuersApi } from './certificate-issuers';
 export { certificatesApi } from './certificates';
-export { setAccessToken, getAccessToken, clearTokens, refreshAccessToken, authorizedFetch } from './client';
+export {
+  setAccessToken,
+  getAccessToken,
+  clearTokens,
+  watchSession,
+  refreshSession,
+  exchangeProxyJwt,
+  endSession,
+  authorizedFetch,
+  SESSION_LIMIT_MS,
+} from './client';
+export type { SessionResult, SignOutResult } from './client';

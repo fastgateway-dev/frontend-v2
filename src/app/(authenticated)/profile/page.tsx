@@ -2,6 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/stores/auth';
+import { AUTH_LABELS } from '@/lib/utils/auth-labels';
+import { loadPage } from '@/lib/utils/load-page';
 import { authApi } from '@/lib/api/auth';
 import { globalTeamsApi, projectsApi, permissionsApi } from '@/lib/api';
 import { Button } from '@/components/ui/button';
@@ -122,8 +124,8 @@ function AccountTab({ user }: { user: { username: string; email: string; role: s
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Authentication</label>
             <div className="mt-1 flex items-center gap-2">
-              <Badge variant={user?.authProvider === 'oidc' ? 'info' : 'default'}>
-                {user?.authProvider === 'oidc' ? 'SSO' : 'Password'}
+              <Badge variant={AUTH_LABELS[user?.authProvider ?? ''] ? 'info' : 'default'}>
+                {AUTH_LABELS[user?.authProvider ?? ''] ?? 'Password'}
               </Badge>
               {user?.authMethod === 'api_token' && (
                 <Badge variant="warning">
@@ -170,14 +172,19 @@ function SecurityTab() {
     setSubmitting(true);
 
     try {
-      await authApi.changePassword({
+      const { signedOut } = await authApi.changePassword({
         currentPassword,
         newPassword,
       });
-      setSuccess(true);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      if (signedOut) {
+        // A full page load, so nothing of the ended session stays in memory.
+        loadPage('/login?passwordChanged=1');
+        return;
+      }
+      setSuccess(true);
     } catch (err: unknown) {
       const error = err as { response?: { data?: { error?: string } } };
       setError(error.response?.data?.error || 'Failed to change password');

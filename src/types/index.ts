@@ -7,7 +7,7 @@ export interface User {
   email: string;
   role: UserRole;
   isActive: boolean;
-  authProvider?: string;  // 'local' or 'oidc'
+  authProvider?: string;  // 'local', 'oidc' or 'jwt'
   authMethod?: string;    // 'jwt' or 'api_token' (how the current session is authenticated)
   createdAt: string;
   updatedAt: string;
@@ -2111,8 +2111,11 @@ export interface SSOPublicConfig {
   providerName: string;
   forceSSO: boolean;
   allowedDomains?: string[];
+  /** Whether an access proxy's JWT can sign people in. */
+  proxyJwtEnabled: boolean;
 }
 
+/** The stored OIDC settings. The client secret is never returned. */
 export interface SSOConfig {
   id: string;
   enabled: boolean;
@@ -2120,10 +2123,6 @@ export interface SSOConfig {
   issuerUrl: string;
   clientId: string;
   scopes: string[];
-  allowedDomains: string[] | null;
-  allowedEmails: string[] | null;
-  autoRegister: boolean;
-  forceSSO: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -2133,12 +2132,49 @@ export interface SSOConfigInput {
   providerName: string;
   issuerUrl: string;
   clientId: string;
+  /** Left out, the stored one is kept. That works only for the same issuer. */
   clientSecret?: string;
   scopes: string[];
+}
+
+/** Who may sign in with OIDC or a proxy's JWT. An empty list allows everyone. */
+export interface SignInPolicy {
   allowedDomains: string[];
   allowedEmails: string[];
   autoRegister: boolean;
   forceSSO: boolean;
+}
+
+export interface SignInPolicyView extends SignInPolicy {
+  /** Whether an active owner can sign in with a password. */
+  hasPasswordOwner: boolean;
+}
+
+/** An access proxy whose JWTs sign people in. */
+export interface JwtProvider {
+  label: string;
+  header: string;
+  issuer: string;
+  audience: string;
+  jwksUrl: string;
+  emailClaim: string;
+}
+
+export interface JwtSettings {
+  enabled: boolean;
+  providers: JwtProvider[];
+}
+
+/** How a provider's settings work out on the JWT of one request. */
+export interface JwtTestResult {
+  /** Usable keys at the JWKS URL. */
+  keys: number;
+  keysError?: string;
+  /** The first check that failed, or "ok". */
+  check: string;
+  /** As received. */
+  issuer?: string;
+  audience?: string[];
 }
 
 export interface TeamEmailInvite {
