@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, Suspense } from 'react';
+import { useState, useEffect, useId, useRef, Suspense, type ReactNode, type RefObject } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Image from 'next/image';
 import { useForm } from 'react-hook-form';
@@ -19,6 +19,9 @@ interface LoginForm {
 
 const CONFIG_RETRY_MS = 5_000;
 
+/** How long the page shows only a spinner while it finds out who is signed in. */
+const FORM_DELAY_MS = 5_000;
+
 // The backend's text for an account that Force SSO or an OIDC link keeps from
 // using a password.
 const USE_SSO_ERROR = 'please use SSO to log in';
@@ -34,18 +37,58 @@ const passwordSignInError = (error: unknown): string => {
 
 const DID_NOT_SIGN_IN = "That didn't sign you in. Use another way below.";
 
+interface WarningProps {
+  title: string;
+  children?: ReactNode;
+  onTryAgain: () => void;
+  isTrying: boolean;
+  isBlocked: boolean;
+  /** Set when the warning is what the page should move the focus to. */
+  focusRef?: RefObject<HTMLDivElement>;
+}
+
+/** What went wrong, and a button to try that again. The title tells two such buttons apart. */
+function Warning({ title, children, onTryAgain, isTrying, isBlocked, focusRef }: WarningProps) {
+  const titleId = useId();
+  return (
+    <div className="mb-4">
+      <div
+        ref={focusRef}
+        tabIndex={-1}
+        role="alert"
+        className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm focus:outline-none"
+      >
+        <h2 id={titleId} className="font-medium break-words">
+          {title}
+        </h2>
+        {children}
+      </div>
+      <Button
+        type="button"
+        className="mt-3 w-full"
+        onClick={onTryAgain}
+        isLoading={isTrying}
+        disabled={isBlocked}
+        aria-describedby={titleId}
+      >
+        Try again
+      </Button>
+    </div>
+  );
+}
+
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { isAuthenticated, isLoading, unavailable, signInError, signInConfig, ...auth } = useAuthStore();
+  const { isAuthenticated, isLoading, unavailable, signInError, skippedProxyJwt, signInConfig, ...auth } =
+    useAuthStore();
   const { login, checkAuth, signInAgain, retrySignOut, loadSignInConfig } = auth;
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  // Whether the config was missing at some point, here or in the check that sent
-  // the person here, so that the automatic sign-in may have been skipped.
-  const [wasConfigMissing, setWasConfigMissing] = useState(signInConfig === null && !isLoading);
-  // Whether the person had signed out when the page opened, or after a retry.
-  // null until the browser's storage has been read, which the server can't do.
+  const [isTakingLong, setIsTakingLong] = useState(false);
+  // Whether the person has signed out, read when the page opens and after all
+  // that can change it here. null until the browser's storage has been read,
+  // which the server can't do.
   const [signOut, setSignOut] = useState<SignOutState | null>(null);
   // What the person last asked for with a button above the form.
   const [asked, setAsked] = useState<'signIn' | 'signOut' | null>(null);
@@ -66,6 +109,11 @@ function LoginContent() {
     setSignOut(signOutState());
   }, []);
 
+  useEffect(() => {
+    const timer = setTimeout(() => setIsTakingLong(true), FORM_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
   // The config decides which ways to sign in the page offers. While it can't be
   // read, ask for it every few seconds, and after everything the person tries.
   const isConfigMissing = signInConfig === null;
@@ -75,7 +123,6 @@ function LoginContent() {
     let isActive = true;
     const load = async () => {
       if ((await loadSignInConfig()) || !isActive) return;
-      setWasConfigMissing(true);
       timer = setTimeout(load, CONFIG_RETRY_MS);
     };
     load();
@@ -93,7 +140,8 @@ function LoginContent() {
   // guard's check has sent the person here, it is not repeated.
   useEffect(() => {
     if (mayCheck && isLoading) {
-      checkAuth();
+      // The check may have had to undo its own sign-in.
+      checkAuth().then(() => setSignOut(signOutState()));
     }
   }, [mayCheck, isLoading, checkAuth]);
 
@@ -112,6 +160,7 @@ function LoginContent() {
     setAsked('signIn');
     setIsAsking(true);
     await signInAgain();
+    setSignOut(signOutState());
     setIsAsking(false);
     loadMissingConfig();
   };
@@ -128,6 +177,8 @@ function LoginContent() {
   const onSubmit = async (data: LoginForm) => {
     setError(null);
     setIsSubmitting(true);
+    // This takes the place of an attempt above the form that is still running.
+    setAsked(null);
 
     try {
       await login(data.username, data.password);
@@ -143,29 +194,22 @@ function LoginContent() {
     window.location.href = ssoApi.getAuthorizeUrl();
   };
 
-  if (signOut === null || (mayCheck && isLoading) || (mayLeave && isAuthenticated)) {
+  // The form doesn't have to wait for a slow check: a password stops it.
+  const isChecking = mayCheck && isLoading;
+  if (signOut === null || (isChecking && !isTakingLong) || (mayLeave && isAuthenticated)) {
     return <CheckingSignIn />;
   }
 
   const signedOut = signOut !== 'none';
   const problem = signInError ?? (unavailable ? CANT_CHECK_SIGN_IN : null);
-  const warning =
-    problem !== null
-      ? { title: problem, text: null, tryAgain: askToSignIn }
-      : signOut === 'failed'
-        ? {
-            title: 'You may still be signed in',
-            // Has to hold in both cases: this browser's session may be valid,
-            // or it has ended and only the other browsers' may be.
-            text: 'The server did not confirm that your sessions ended, in this browser or in others. If trying again does not help, sign in and sign out again.',
-            tryAgain: askToSignOut,
-          }
-        : null;
+  const mayBeSignedIn = signOut === 'failed';
   // Without a problem, asking again is the way back in after a sign-out.
   const offersSignInAgain =
     problem === null &&
     Boolean(signInConfig?.proxyJwtEnabled) &&
-    (signedOut || passwordChanged || asked !== null || wasConfigMissing);
+    (signedOut || passwordChanged || asked !== null || skippedProxyJwt);
+  const isSigningIn = isAsking && asked === 'signIn';
+  const isSigningOut = isAsking && asked === 'signOut';
   const isBlocked = isAsking || isSubmitting;
   const didNotSignIn = problem === null && asked === 'signIn' && !isAsking;
 
@@ -193,31 +237,41 @@ function LoginContent() {
               </div>
             )}
 
-            {warning && (
-              <div className="mb-4">
-                <div
-                  ref={notice}
-                  tabIndex={-1}
-                  role="alert"
-                  className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm focus:outline-none"
-                >
-                  <h2 className="font-medium break-words">{warning.title}</h2>
-                  {warning.text && <p className="mt-1">{warning.text}</p>}
-                  {didNotSignIn && <p className="mt-1">{DID_NOT_SIGN_IN}</p>}
-                </div>
-                <Button
-                  type="button"
-                  className="mt-3 w-full"
-                  onClick={warning.tryAgain}
-                  isLoading={isAsking && (problem !== null || asked === 'signOut')}
-                  disabled={isBlocked}
-                >
-                  Try again
-                </Button>
-              </div>
+            {isChecking && (
+              <p role="status" className="mb-4 text-center text-sm text-gray-600">
+                Still checking whether you are signed in. You don&apos;t have to wait for it.
+              </p>
             )}
 
-            {!warning && (signedOut || didNotSignIn) && (
+            {problem !== null && (
+              <Warning
+                title={problem}
+                onTryAgain={askToSignIn}
+                isTrying={isSigningIn}
+                isBlocked={isBlocked}
+                focusRef={notice}
+              />
+            )}
+
+            {mayBeSignedIn && (
+              <Warning
+                title="You may still be signed in"
+                onTryAgain={askToSignOut}
+                isTrying={isSigningOut}
+                isBlocked={isBlocked}
+                focusRef={problem === null ? notice : undefined}
+              >
+                {/* Has to hold in both cases: this browser's session may be valid,
+                    or it has ended and only the other browsers' may be. */}
+                <p className="mt-1">
+                  The server did not confirm that your sessions ended, in this browser or in others. If trying
+                  again does not help, sign in and sign out again.
+                </p>
+                {didNotSignIn && <p className="mt-1">{DID_NOT_SIGN_IN}</p>}
+              </Warning>
+            )}
+
+            {problem === null && !mayBeSignedIn && (signedOut || didNotSignIn) && (
               <div ref={notice} tabIndex={-1} className="mb-4 text-center focus:outline-none">
                 {signedOut && <h2 className="text-lg font-semibold text-gray-900">{"You're signed out"}</h2>}
                 {didNotSignIn && <p className="mt-2 text-sm text-gray-600">{DID_NOT_SIGN_IN}</p>}
@@ -227,10 +281,10 @@ function LoginContent() {
             {offersSignInAgain && (
               <Button
                 type="button"
-                variant={warning ? 'secondary' : 'primary'}
+                variant={mayBeSignedIn ? 'secondary' : 'primary'}
                 className="mb-4 w-full"
                 onClick={askToSignIn}
-                isLoading={isAsking && asked === 'signIn'}
+                isLoading={isSigningIn}
                 disabled={isBlocked}
               >
                 Sign in again
@@ -268,7 +322,7 @@ function LoginContent() {
                 type="submit"
                 className="w-full"
                 isLoading={isSubmitting}
-                disabled={isAsking}
+                disabled={isSigningOut}
               >
                 Sign In
               </Button>
@@ -288,7 +342,7 @@ function LoginContent() {
                   type="button"
                   variant="secondary"
                   onClick={handleSSOLogin}
-                  disabled={isAsking}
+                  disabled={isSigningOut}
                   className="w-full"
                 >
                   Login with {signInConfig.providerName || 'SSO'}

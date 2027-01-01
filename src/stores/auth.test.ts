@@ -9,7 +9,6 @@ import {
   getAccessToken,
   refreshSession,
   setAccessToken,
-  ssoApi,
 } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
 
@@ -20,9 +19,8 @@ jest.mock('@/lib/api', () => {
     ...client,
     refreshSession: jest.fn(),
     exchangeProxyJwt: jest.fn(),
-    ssoApi: { getPublicConfig: jest.fn() },
-    endSession: jest.fn(),
-    authApi: { login: jest.fn(), getCurrentUser: jest.fn() },
+      endSession: jest.fn(),
+    authApi: { login: jest.fn(), getCurrentUser: jest.fn(), getSignInConfig: jest.fn() },
     permissionsApi: {},
   };
 });
@@ -32,7 +30,7 @@ const api = authApi as jest.Mocked<typeof authApi>;
 const refresh = refreshSession as jest.Mock;
 const exchange = exchangeProxyJwt as jest.Mock;
 const end = endSession as jest.Mock;
-const getPublicConfig = ssoApi.getPublicConfig as jest.Mock;
+const getSignInConfig = authApi.getSignInConfig as jest.Mock;
 const store = () => useAuthStore.getState();
 
 const tokenOf = (userId: string) =>
@@ -73,7 +71,7 @@ beforeEach(() => {
   usePermissionsStore.setState({ permissionsCache: { p1: { isOwner: true } as never } });
   api.getCurrentUser.mockResolvedValue(ana);
   end.mockImplementation(ends('ended'));
-  getPublicConfig.mockResolvedValue({ enabled: false, proxyJwtEnabled: true });
+  getSignInConfig.mockResolvedValue({ enabled: false, proxyJwtEnabled: true });
 });
 
 const FLAG = 'fg_signed_out';
@@ -103,7 +101,7 @@ describe('checkAuth', () => {
 
     await store().checkAuth();
 
-    expect(getPublicConfig).not.toHaveBeenCalled();
+    expect(getSignInConfig).not.toHaveBeenCalled();
     expect(exchange).not.toHaveBeenCalled();
   });
 
@@ -134,14 +132,14 @@ describe('checkAuth', () => {
       await store().checkAuth();
 
       expect(refresh).not.toHaveBeenCalled();
-      expect(getPublicConfig).not.toHaveBeenCalled();
+      expect(getSignInConfig).not.toHaveBeenCalled();
       expect(exchange).not.toHaveBeenCalled();
       expect(store()).toMatchObject(signedOut);
       expect(flag()).toBe(value);
     });
 
     it('does not exchange when another tab signs out meanwhile', async () => {
-      getPublicConfig.mockImplementation(async () => {
+      getSignInConfig.mockImplementation(async () => {
         setFlag();
         return { proxyJwtEnabled: true };
       });
@@ -158,7 +156,7 @@ describe('checkAuth', () => {
       ["an access proxy's HTML", () => Promise.resolve('<html></html>')],
       ['not readable', () => Promise.reject(new Error('offline'))],
     ])('does not exchange when the JWT setting is %s', async (_label, answer) => {
-      getPublicConfig.mockImplementation(answer);
+      getSignInConfig.mockImplementation(answer);
 
       await store().checkAuth();
 
@@ -209,7 +207,7 @@ describe('checkAuth', () => {
 
     await store().checkAuth();
 
-    expect(getPublicConfig).not.toHaveBeenCalled();
+    expect(getSignInConfig).not.toHaveBeenCalled();
     expect(exchange).not.toHaveBeenCalled();
     expect(api.getCurrentUser).not.toHaveBeenCalled();
     expect(store()).toMatchObject({ unavailable: true, isLoading: false, isAuthenticated: false });
@@ -397,7 +395,7 @@ it.each(['1', 'failed'])('a password sign-in clears the flag (%s), a refused one
 describe('signInAgain', () => {
   beforeEach(() => refresh.mockResolvedValue({ status: 'signed_out' }));
 
-  it.each(['1', 'failed'])('clears the flag (%s) only once the person is signed in', async (value) => {
+  it.each(['1', 'failed'])('doubts the sign-out (%s) from the exchange on, and clears it once signed in', async (value) => {
     setFlag(value);
     const during: (string | null)[] = [];
     exchange.mockImplementation(async () => {
@@ -411,8 +409,9 @@ describe('signInAgain', () => {
 
     await store().signInAgain();
 
-    // So closing or reloading the page in between keeps it.
-    expect(during).toEqual([value, value]);
+    // So closing or reloading the page in between doesn't claim that the person
+    // is signed out.
+    expect(during).toEqual(['failed', 'failed']);
     expect(flag()).toBeNull();
     expect(store()).toMatchObject({ user: ana, isAuthenticated: true });
   });
@@ -428,33 +427,39 @@ describe('signInAgain', () => {
     expect(store().isAuthenticated).toBe(true);
   });
 
+  // The last column: whether there may be a session now.
   it.each([
-    ['the refresh is unavailable', () => refresh.mockResolvedValue({ status: 'unavailable' })],
-    ['the config is unavailable', () => getPublicConfig.mockRejectedValue(new Error('offline'))],
-    ['there is no usable JWT', () => exchange.mockResolvedValue({ status: 'signed_out' })],
-    ['the person is refused', () => exchange.mockResolvedValue({ status: 'denied', reason: 'no' })],
-    ['the exchange is unavailable', () => exchange.mockResolvedValue({ status: 'unavailable' })],
+    ['the refresh is unavailable', () => refresh.mockResolvedValue({ status: 'unavailable' }), false],
+    ['the config is unavailable', () => getSignInConfig.mockRejectedValue(new Error('offline')), false],
+    ['there is no usable JWT', () => exchange.mockResolvedValue({ status: 'signed_out' }), false],
+    ['the person is refused', () => exchange.mockResolvedValue({ status: 'denied', reason: 'no' }), false],
+    ['the exchange is unavailable', () => exchange.mockResolvedValue({ status: 'unavailable' }), true],
     ['the user cannot be loaded', () => {
       exchange.mockImplementation(gives('ana'));
       api.getCurrentUser.mockRejectedValue({ response: { status: 503 } });
-    }],
+    }, true],
+    ['the user of a session that was still there cannot be loaded', () => {
+      refresh.mockImplementation(gives('ana'));
+      api.getCurrentUser.mockRejectedValue({ response: { status: 503 } });
+    }, true],
     ['the new session is refused', () => {
       exchange.mockImplementation(gives('ana'));
       api.getCurrentUser.mockRejectedValue({ response: { status: 401 } });
-    }],
-  ])('keeps the flag when %s, and can be tried again', async (_label, arrange) => {
+    }, true],
+  ] as [string, () => void, boolean][])('keeps a true flag when %s, and can be tried again', async (_label, arrange, maybeSession) => {
     for (const value of ['1', 'failed']) {
+      clearTokens();
       setFlag(value);
       arrange();
 
       await store().signInAgain();
 
       expect(store().isAuthenticated).toBe(false);
-      expect(flag()).toBe(value);
+      expect(flag()).toBe(maybeSession ? 'failed' : value);
     }
 
     refresh.mockResolvedValue({ status: 'signed_out' });
-    getPublicConfig.mockResolvedValue({ proxyJwtEnabled: true });
+    getSignInConfig.mockResolvedValue({ proxyJwtEnabled: true });
     exchange.mockImplementation(gives('ana'));
     api.getCurrentUser.mockResolvedValue(ana);
     await store().signInAgain();
@@ -530,6 +535,62 @@ it.each([
   expect(store()).toMatchObject({ user: null, isLoading: false, isAuthenticated: false });
 });
 
+// Another tab finished its own sign-out while this one could not undo.
+it('an undo that fails warns again although another tab says signed out', async () => {
+  refresh.mockResolvedValue({ status: 'signed_out' });
+  exchange.mockImplementation(async () => {
+    setFlag('failed');
+    return gives('ana')();
+  });
+  end.mockImplementation(async () => {
+    setFlag('1');
+    return ends('failed')();
+  });
+
+  await store().checkAuth();
+
+  expect(flag()).toBe('failed');
+});
+
+it('a failed undo sets no flag after a sign-in in another tab', async () => {
+  refresh.mockResolvedValue({ status: 'signed_out' });
+  exchange.mockImplementation(async () => {
+    setFlag();
+    return gives('ana')();
+  });
+  end.mockImplementation(async () => {
+    window.localStorage.removeItem(FLAG);
+    return ends('failed')();
+  });
+
+  await store().checkAuth();
+
+  expect(flag()).toBeNull();
+});
+
+it('logout that fails warns again although another tab wrote that it is signed out', async () => {
+  end.mockImplementation(async () => {
+    setFlag('1');
+    return ends('failed')();
+  });
+
+  await store().logout();
+
+  expect(flag()).toBe('failed');
+});
+
+it('an automatic exchange without an answer leaves a doubt when another tab signed out', async () => {
+  refresh.mockResolvedValue({ status: 'signed_out' });
+  exchange.mockImplementation(async () => {
+    setFlag();
+    return { status: 'unavailable' };
+  });
+
+  await store().checkAuth();
+
+  expect(flag()).toBe('failed');
+});
+
 it('undoing an automatic exchange leaves what other tabs did meanwhile', async () => {
   refresh.mockResolvedValue({ status: 'signed_out' });
   for (const [before, meanwhile] of [['1', null], ['failed', '1'], ['failed', null]] as const) {
@@ -556,7 +617,7 @@ describe('the public sign-in config', () => {
   it('is kept when a check reads it', async () => {
     refresh.mockResolvedValue({ status: 'signed_out' });
     exchange.mockResolvedValue({ status: 'signed_out' });
-    getPublicConfig.mockResolvedValue(config);
+    getSignInConfig.mockResolvedValue(config);
 
     await store().checkAuth();
 
@@ -567,13 +628,13 @@ describe('the public sign-in config', () => {
     ['no answer', () => Promise.reject(new Error('offline'))],
     ["an access proxy's HTML", () => Promise.resolve('<html></html>')],
   ])('stays as it was after %s', async (_label, answer) => {
-    getPublicConfig.mockImplementationOnce(answer);
+    getSignInConfig.mockImplementationOnce(answer);
     await expect(store().loadSignInConfig()).resolves.toBe(false);
     expect(store().signInConfig).toBeNull();
 
-    getPublicConfig.mockResolvedValueOnce(config);
+    getSignInConfig.mockResolvedValueOnce(config);
     await expect(store().loadSignInConfig()).resolves.toBe(true);
-    getPublicConfig.mockImplementationOnce(answer);
+    getSignInConfig.mockImplementationOnce(answer);
     await store().loadSignInConfig();
     expect(store().signInConfig).toEqual(config);
   });
@@ -581,6 +642,170 @@ describe('the public sign-in config', () => {
   it('is asked for once by callers at the same time', async () => {
     await Promise.all([store().loadSignInConfig(), store().loadSignInConfig()]);
 
-    expect(getPublicConfig).toHaveBeenCalledTimes(1);
+    expect(getSignInConfig).toHaveBeenCalledTimes(1);
   });
+});
+
+describe('requests that are never answered', () => {
+  const never = () => new Promise<never>(() => {});
+  const aborted = (request: unknown) => (request as jest.Mock).mock.calls[0][0].aborted;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    refresh.mockResolvedValue({ status: 'signed_out' });
+    exchange.mockImplementation(gives('ana'));
+  });
+  // The store outlives a test, so let every limit pass before the next one.
+  afterEach(async () => {
+    await jest.advanceTimersByTimeAsync(60_000);
+    jest.useRealTimers();
+  });
+
+  const isDone = async (run: Promise<void>, after: number) => {
+    let done = false;
+    run.then(() => (done = true));
+    await jest.advanceTimersByTimeAsync(after - 1);
+    expect(done).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(done).toBe(true);
+  };
+
+  it('a refresh counts as unavailable after 15 s', async () => {
+    refresh.mockImplementation(never);
+
+    await isDone(store().checkAuth(), 15_000);
+
+    expect(store()).toMatchObject({ unavailable: true, isLoading: false, isAuthenticated: false });
+    expect(aborted(refresh)).toBe(true);
+    expect(exchange).not.toHaveBeenCalled();
+  });
+
+  it('the config counts as missing after 5 s, and the exchange is then left out', async () => {
+    getSignInConfig.mockImplementation(never);
+
+    await isDone(store().checkAuth(), 5_000);
+
+    expect(aborted(getSignInConfig)).toBe(true);
+    expect(exchange).not.toHaveBeenCalled();
+    expect(store()).toMatchObject({ unavailable: false, isLoading: false, skippedProxyJwt: true });
+  });
+
+  it('an exchange counts as unavailable after 15 s', async () => {
+    exchange.mockImplementation(never);
+
+    await isDone(store().checkAuth(), 15_000);
+
+    expect(aborted(exchange)).toBe(true);
+    expect(store()).toMatchObject({ signInError: "Can't check your sign-in", isLoading: false });
+  });
+
+  it('the user counts as unavailable after 15 s, and a late one changes nothing', async () => {
+    const me = deferred<never>();
+    api.getCurrentUser.mockReturnValueOnce(me.promise);
+
+    await isDone(store().checkAuth(), 15_000);
+    expect(aborted(api.getCurrentUser)).toBe(true);
+    expect(store()).toMatchObject({ unavailable: true, isLoading: false });
+
+    me.resolve(ana);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(store()).toMatchObject({ user: null, unavailable: true });
+    await store().checkAuth();
+    expect(store()).toMatchObject({ user: ana, isAuthenticated: true });
+  });
+
+  it('a new read of the config starts after the limit', async () => {
+    getSignInConfig.mockImplementationOnce(never);
+    const first = store().loadSignInConfig();
+    await jest.advanceTimersByTimeAsync(5_000);
+    await expect(first).resolves.toBe(false);
+
+    await expect(store().loadSignInConfig()).resolves.toBe(true);
+  });
+
+  // The read that hangs started before the server recovered.
+  it('asking reads the config afresh instead of waiting for a read that hangs', async () => {
+    getSignInConfig.mockImplementationOnce(never);
+    store().loadSignInConfig();
+    await jest.advanceTimersByTimeAsync(4_000);
+
+    await store().signInAgain();
+
+    expect(store().isAuthenticated).toBe(true);
+    expect(getSignInConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it('an asked exchange that hangs leaves a doubt about the sign-out', async () => {
+    setFlag();
+    exchange.mockImplementation(never);
+
+    await isDone(store().signInAgain(), 15_000);
+
+    expect(flag()).toBe('failed');
+  });
+
+  describe('a password sign-in stops the check', () => {
+    it.each([
+      ['the refresh', () => refresh.mockImplementation(never), refresh],
+      ['the config', () => getSignInConfig.mockImplementation(never), null],
+      ['the exchange', () => exchange.mockImplementation(never), exchange],
+      ['the user', () => api.getCurrentUser.mockImplementation(never), api.getCurrentUser],
+    ] as [string, () => void, unknown][])('during %s', async (_label, arrange, request) => {
+      arrange();
+      const check = store().checkAuth();
+      await jest.advanceTimersByTimeAsync(1_000);
+      const requestEnded: unknown[] = [];
+      api.login.mockImplementation(async () => {
+        requestEnded.push(request ? aborted(request) : true, store().isLoading);
+        throw { response: { status: 401 } };
+      });
+
+      await expect(store().login('ben', 'wrong')).rejects.toBeDefined();
+      await check;
+
+      // First, so that no answer can put another session in place of this one.
+      expect(requestEnded).toEqual([true, false]);
+      expect(store()).toMatchObject({
+        unavailable: false,
+        signInError: null,
+        isAuthenticated: false,
+        skippedProxyJwt: true,
+      });
+    });
+
+    it('but waits for an unwanted session to be ended, which would end the new one too', async () => {
+      const undo = deferred<string>();
+      exchange.mockImplementation(async () => {
+        setFlag();
+        return gives('ana')();
+      });
+      end.mockImplementation(() => undo.promise.then((result) => ends(result)()));
+      store().checkAuth();
+      await jest.advanceTimersByTimeAsync(0);
+      api.login.mockResolvedValue({} as never);
+
+      const signIn = store().login('ana', 'example-password');
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(api.login).not.toHaveBeenCalled();
+      undo.resolve('ended');
+      await signIn;
+
+      expect(api.login).toHaveBeenCalledTimes(1);
+      expect(flag()).toBeNull();
+    });
+  });
+});
+
+it.each([
+  ['could not be read', () => getSignInConfig.mockRejectedValue(new Error('offline')), true],
+  ['says no', () => getSignInConfig.mockResolvedValue({ enabled: true, proxyJwtEnabled: false }), false],
+  ['says yes', () => {}, false],
+] as [string, () => void, boolean][])('remembers whether the proxy JWT was left out: the config %s', async (_label, arrange, skipped) => {
+  refresh.mockResolvedValue({ status: 'signed_out' });
+  exchange.mockResolvedValue({ status: 'signed_out' });
+  arrange();
+
+  await store().checkAuth();
+
+  expect(store().skippedProxyJwt).toBe(skipped);
 });

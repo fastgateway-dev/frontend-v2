@@ -33,5 +33,6 @@ export {
   exchangeProxyJwt,
   endSession,
   authorizedFetch,
+  SESSION_LIMIT_MS,
 } from './client';
 export type { SessionResult, SignOutResult } from './client';

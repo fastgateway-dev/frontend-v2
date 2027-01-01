@@ -28,6 +28,28 @@ it.each([[{}], ['<html></html>'], ['']])('login rejects when the answer holds no
   expect(getAccessToken()).toBeNull();
 });
 
+// What the sign-in check sends must end when the check gives up.
+it.each(['getCurrentUser', 'getSignInConfig'] as const)('%s can be aborted', async (name) => {
+  apiClient.defaults.adapter = (config) =>
+    new Promise((_resolve, reject) =>
+      (config.signal as AbortSignal).addEventListener('abort', () => reject(new AxiosError('canceled')))
+    );
+  const limit = new AbortController();
+  const answered = expect(authApi[name](limit.signal)).rejects.toBeInstanceOf(Error);
+  await new Promise((resolve) => setTimeout(resolve));
+
+  limit.abort();
+
+  await answered;
+});
+
+it('getSignInConfig gives what the backend answers', async () => {
+  const config = { enabled: true, providerName: 'Example', proxyJwtEnabled: true };
+  answer(200, config);
+
+  await expect(authApi.getSignInConfig()).resolves.toEqual(config);
+});
+
 describe('authApi.changePassword', () => {
   beforeEach(() => setAccessToken(before));
   afterEach(() => clearTokens());

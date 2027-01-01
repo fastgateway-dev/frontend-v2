@@ -31,4 +31,18 @@ export const markSignedOut = (): void => withStorage((storage) => storage.setIte
 
 export const markSignOutFailed = (): void => withStorage((storage) => storage.setItem(KEY, 'failed'), undefined);
 
+/**
+ * For when there may be a session in spite of an earlier sign-out: the flag, if
+ * set, then says "failed". The function it returns puts back what was there
+ * before, for when it turns out that there is no session.
+ */
+export const doubtSignOut = (): (() => void) => {
+  const before = signOutState();
+  if (before !== 'none') markSignOutFailed();
+  return () => {
+    // Another tab may have signed in meanwhile; then that stands.
+    if (before === 'done' && isSignedOut()) markSignedOut();
+  };
+};
+
 export const clearSignedOut = (): void => withStorage((storage) => storage.removeItem(KEY), undefined);

@@ -39,6 +39,7 @@ function httpError(status: number, data: unknown = {}) {
   const response = { data, status, statusText: '', headers: {}, config };
   return new AxiosError('fail', String(status), config, null, response as never);
 }
+const anySignal = { signal: expect.any(AbortSignal) };
 const networkError = () => new AxiosError('Network Error', 'ERR_NETWORK');
 
 // jsdom can't navigate, so a plain object records where the page was sent.
@@ -138,7 +139,7 @@ describe('api client tokens', () => {
       await expect(client.authorizedFetch('/api/v1/ai/status')).resolves.toBe(refused);
 
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(postSpy.mock.calls).toEqual([['/api/v1/auth/refresh']]);
+      expect(postSpy.mock.calls).toEqual([['/api/v1/auth/refresh', undefined, anySignal]]);
     }
   });
 
@@ -153,7 +154,7 @@ describe('api client tokens', () => {
       await expect(client[name]()).resolves.toEqual({ status: 'ok', accessToken: A2 });
 
       // No body: the credential is the cookie or the proxy's header.
-      expect(postSpy.mock.calls).toEqual([[url]]);
+      expect(postSpy.mock.calls).toEqual([[url, undefined, anySignal]]);
       expect(client.getAccessToken()).toBe(A2);
     });
 
@@ -281,7 +282,7 @@ describe('api client tokens', () => {
 
       expect(adapter).toHaveBeenCalledTimes(1);
       // One refresh, and never the proxy's JWT.
-      expect(postSpy.mock.calls).toEqual([['/api/v1/auth/refresh']]);
+      expect(postSpy.mock.calls).toEqual([['/api/v1/auth/refresh', undefined, anySignal]]);
       expect(client.getAccessToken()).toBeNull();
       expect(window.localStorage.getItem('fg_signed_out')).toBe('1');
       return location.href;
@@ -822,6 +823,128 @@ describe('api client tokens', () => {
         await expect(client.endSession()).resolves.toBe('failed');
 
         expect(sent).toEqual([`logout Bearer ${A}`, 'refresh']);
+      });
+    });
+
+    describe('callers that stop waiting', () => {
+      const names = ['refreshSession', 'exchangeProxyJwt'] as const;
+      const signalOf = (n: number): AbortSignal => postSpy.mock.calls[n][2].signal;
+
+      it.each(names)('%s: the last one aborts the request, whose answer counts for nothing', async (name) => {
+        const client = loadClient();
+        const answers = deferRefreshes();
+        const [one, two] = [new AbortController(), new AbortController()];
+        const asked = [client[name](one.signal), client[name](two.signal)];
+        expect(postSpy).toHaveBeenCalledTimes(1);
+
+        one.abort();
+        await expect(asked[0]).resolves.toEqual({ status: 'unavailable' });
+        expect(signalOf(0).aborted).toBe(false);
+        two.abort();
+        await expect(asked[1]).resolves.toEqual({ status: 'unavailable' });
+        expect(signalOf(0).aborted).toBe(true);
+
+        answers[0].resolve(A);
+        await settle();
+        expect(client.getAccessToken()).toBeNull();
+
+        const again = client[name](new AbortController().signal);
+        answers[1].resolve(A2);
+        await expect(again).resolves.toEqual({ status: 'ok', accessToken: A2 });
+      });
+
+      it('a caller that has stopped already sends nothing', async () => {
+        const client = loadClient();
+        await expect(client.refreshSession(AbortSignal.abort())).resolves.toEqual({ status: 'unavailable' });
+        expect(postSpy).not.toHaveBeenCalled();
+      });
+
+      it('leave the request to a caller that waits on, and the next one starts anew', async () => {
+        const client = loadClient();
+        stubLocation('/projects');
+        client.setAccessToken(A);
+        const sends = serveAxios(client, [A2]);
+        const answers = deferRefreshes();
+        const save = client.default.put('/routes/1', {});
+        await settle();
+        const limit = new AbortController();
+        const check = client.refreshSession(limit.signal);
+        expect(postSpy).toHaveBeenCalledTimes(1);
+
+        limit.abort();
+        await expect(check).resolves.toEqual({ status: 'unavailable' });
+        expect(signalOf(0).aborted).toBe(false);
+        client.refreshSession(new AbortController().signal);
+        expect(postSpy).toHaveBeenCalledTimes(2);
+
+        answers[0].resolve(A2);
+        await expect(save).resolves.toMatchObject({ status: 200 });
+        expect(sends).toEqual([`Bearer ${A}`, `Bearer ${A2}`]);
+      });
+
+      it('a late failure of that request does not undo a newer one', async () => {
+        const client = loadClient();
+        const location = stubLocation('/projects');
+        client.setAccessToken(A);
+        serveAxios(client, [A2]);
+        const answers = deferRefreshes();
+        const save = client.default.put('/routes/1', {});
+        await settle();
+        const limit = new AbortController();
+        client.refreshSession(limit.signal);
+        limit.abort();
+        const again = client.refreshSession(new AbortController().signal);
+        answers[1].resolve(A2);
+        await again;
+
+        answers[0].reject(httpError(401));
+
+        await expect(save).resolves.toMatchObject({ status: 200 });
+        expect(client.getAccessToken()).toBe(A2);
+        expect(location.href).toBe('/projects');
+      });
+
+      it('a request of the sign-in check takes its limit along to the refresh', async () => {
+        const client = loadClient();
+        client.setAccessToken(A);
+        serveAxios(client, []);
+        deferRefreshes();
+        const limit = new AbortController();
+        const me = client.default.get('/auth/me', { signal: limit.signal, _limitsRefresh: true } as never);
+        const failed = expect(me).rejects.toMatchObject(is401);
+        await settle();
+
+        limit.abort();
+
+        await failed;
+        expect(signalOf(0).aborted).toBe(true);
+      });
+
+      it('no other request has a limit: its refresh may take minutes, also when the request is aborted', async () => {
+        jest.useFakeTimers();
+        try {
+          const client = loadClient();
+          client.setAccessToken(A);
+          const sends = serveAxios(client, [A2]);
+          const answers = deferRefreshes();
+          const stopped = new AbortController();
+          const metrics = client.default.get('/metrics', { signal: stopped.signal }).catch(() => 'stopped');
+          await jest.advanceTimersByTimeAsync(0);
+          stopped.abort();
+          expect(signalOf(0).aborted).toBe(false);
+          const list = client.default.get('/routes');
+          await jest.advanceTimersByTimeAsync(180_000);
+          expect(signalOf(0).aborted).toBe(false);
+
+          answers[0].resolve(A2);
+
+          await expect(list).resolves.toMatchObject({ status: 200 });
+          await metrics;
+          expect(postSpy).toHaveBeenCalledTimes(1);
+          expect(sends).toContain(`Bearer ${A2}`);
+        } finally {
+          jest.useRealTimers();
+        }
       });
     });
 

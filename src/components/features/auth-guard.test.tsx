@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { AuthGuard } from './auth-guard';
 import HomePage from '@/app/page';
 import { useAuthStore } from '@/stores/auth';
-import { authApi, clearTokens, endSession, exchangeProxyJwt, refreshSession, ssoApi } from '@/lib/api';
+import { authApi, clearTokens, endSession, exchangeProxyJwt, refreshSession } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
 
 const router = { push: jest.fn(), replace: jest.fn() };
@@ -12,9 +12,8 @@ jest.mock('@/lib/api', () => ({
   ...jest.requireActual('@/lib/api/client'),
   refreshSession: jest.fn(),
   exchangeProxyJwt: jest.fn(),
-  ssoApi: { getPublicConfig: jest.fn() },
   endSession: jest.fn(),
-  authApi: { getCurrentUser: jest.fn() },
+  authApi: { getCurrentUser: jest.fn(), getSignInConfig: jest.fn() },
   permissionsApi: {},
 }));
 jest.mock('@/lib/utils/load-page', () => ({ loadPage: jest.fn() }));
@@ -31,7 +30,7 @@ beforeEach(() => {
   window.localStorage.clear();
   window.history.replaceState(null, '', '/projects/p1/domains?tab=all');
   useAuthStore.setState(initial, true);
-  (ssoApi.getPublicConfig as jest.Mock).mockResolvedValue({ enabled: false, proxyJwtEnabled: true });
+  (authApi.getSignInConfig as jest.Mock).mockResolvedValue({ enabled: false, proxyJwtEnabled: true });
   (authApi.getCurrentUser as jest.Mock).mockResolvedValue({ id: 'ana', username: 'ana' });
 });
 

@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import LoginPage from './page';
 import { AuthGuard } from '@/components/features/auth-guard';
 import { useAuthStore } from '@/stores/auth';
-import { authApi, clearTokens, endSession, exchangeProxyJwt, refreshSession, ssoApi } from '@/lib/api';
+import { authApi, clearTokens, endSession, exchangeProxyJwt, refreshSession } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
 
 let query = '';
@@ -17,15 +17,15 @@ jest.mock('@/lib/api', () => ({
   refreshSession: jest.fn(),
   exchangeProxyJwt: jest.fn(),
   endSession: jest.fn(),
-  ssoApi: { getPublicConfig: jest.fn(), getAuthorizeUrl: () => '#' },
-  authApi: { login: jest.fn(), getCurrentUser: jest.fn() },
+  ssoApi: { getAuthorizeUrl: () => '#' },
+  authApi: { login: jest.fn(), getCurrentUser: jest.fn(), getSignInConfig: jest.fn() },
   permissionsApi: {},
 }));
 jest.mock('@/lib/utils/load-page', () => ({ loadPage: jest.fn() }));
 
 const refresh = refreshSession as jest.Mock;
 const exchange = exchangeProxyJwt as jest.Mock;
-const getPublicConfig = ssoApi.getPublicConfig as jest.Mock;
+const getSignInConfig = authApi.getSignInConfig as jest.Mock;
 const login = authApi.login as jest.Mock;
 const end = endSession as jest.Mock;
 
@@ -43,7 +43,7 @@ beforeEach(() => {
   useAuthStore.setState(initial, true);
   refresh.mockResolvedValue({ status: 'signed_out' });
   exchange.mockResolvedValue({ status: 'signed_out' });
-  getPublicConfig.mockResolvedValue({ enabled: true, providerName: 'Example', proxyJwtEnabled: true });
+  getSignInConfig.mockResolvedValue({ enabled: true, providerName: 'Example', proxyJwtEnabled: true });
   (authApi.getCurrentUser as jest.Mock).mockResolvedValue({ id: 'ana', username: 'ana' });
 });
 
@@ -60,6 +60,11 @@ const click = (name: string) =>
     fireEvent.click(screen.getByRole('button', { name }));
   });
 const button = (name: string) => screen.queryByRole('button', { name });
+/** Each Try again says what it is about. */
+const clickTryAgain = (about: string) =>
+  act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Try again', description: about }));
+  });
 const passwordField = () => screen.queryByLabelText('Password');
 
 async function signInWithPassword() {
@@ -137,7 +142,7 @@ describe('with the signed-out flag', () => {
     ['off', () => Promise.resolve({ enabled: true, providerName: 'Example', proxyJwtEnabled: false })],
     ['unknown', () => Promise.reject(new Error('offline'))],
   ])('has no Sign in again when JWT is %s', async (_label, answer) => {
-    getPublicConfig.mockImplementation(answer);
+    getSignInConfig.mockImplementation(answer);
 
     await open();
 
@@ -179,18 +184,33 @@ describe('with the signed-out flag', () => {
     await expectOtherWays();
   });
 
-  it('keeps what was typed, and blocks the password form, while it signs in', async () => {
+  it('keeps what was typed while it signs in', async () => {
     await open();
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'owner' } });
     let answer!: (result: unknown) => void;
     exchange.mockReturnValue(new Promise((resolve) => (answer = resolve)));
 
     await click('Sign in again');
-    expect(button('Sign In')).toBeDisabled();
-
     await act(async () => answer({ status: 'signed_out' }));
-    expect(button('Sign In')).toBeEnabled();
+
     expect(screen.getByLabelText('Username')).toHaveValue('owner');
+  });
+
+  it('a password can be used while it signs in, and stops that', async () => {
+    exchange.mockReturnValue(new Promise(() => {}));
+    await open();
+    await click('Sign in again');
+    expect(button('Login with Example')).toBeEnabled();
+    login.mockRejectedValue({ response: { status: 401 } });
+
+    await signInWithPassword();
+
+    expect(exchange.mock.calls[0][0].aborted).toBe(true);
+    expect(screen.getByText('Invalid username or password')).toBeInTheDocument();
+    // The password was refused, not what the person had asked for before.
+    expect(screen.queryByText(/didn't sign you in/)).toBeNull();
+    expect(button('Sign in again')).toBeEnabled();
+    expect(button('Sign In')).toBeEnabled();
   });
 });
 
@@ -247,7 +267,7 @@ describe('after a password change ended the session', () => {
   });
 
   it('offers the password form and OIDC, and no Sign in again when JWT is off', async () => {
-    getPublicConfig.mockResolvedValue({ enabled: true, providerName: 'Example', proxyJwtEnabled: false });
+    getSignInConfig.mockResolvedValue({ enabled: true, providerName: 'Example', proxyJwtEnabled: false });
     await open();
 
     expect(button('Sign in again')).toBeNull();
@@ -361,6 +381,51 @@ describe('after a sign-out that failed', () => {
     expect(screen.getByText(SIGNED_OUT)).toBeInTheDocument();
   });
 
+  describe('and then a sign-in that fails too', () => {
+    beforeEach(() => exchange.mockResolvedValue({ status: 'denied', reason: 'account is deactivated' }));
+
+    it('shows both messages, and moves to the one about the sign-in', async () => {
+      await open();
+
+      await click('Sign in again');
+
+      expect(screen.getByRole('heading', { name: 'account is deactivated' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: MAY_BE_SIGNED_IN })).toBeInTheDocument();
+      expect(document.activeElement).toHaveTextContent('account is deactivated');
+      expect(document.activeElement).not.toHaveTextContent(MAY_BE_SIGNED_IN);
+      expect(screen.getAllByRole('button', { name: 'Try again' })).toHaveLength(2);
+      await expectOtherWays();
+    });
+
+    it('moves there too when both were shown from the start', async () => {
+      useAuthStore.setState({ isLoading: false, unavailable: true });
+      refresh.mockResolvedValue({ status: 'unavailable' });
+      await open();
+
+      await clickTryAgain(CANT_CHECK);
+
+      expect(document.activeElement).toHaveTextContent(CANT_CHECK);
+      expect(document.activeElement).not.toHaveTextContent(MAY_BE_SIGNED_IN);
+    });
+
+    it('each can be tried again by itself', async () => {
+      end.mockResolvedValue('ended');
+      await open();
+      await click('Sign in again');
+
+      await clickTryAgain('account is deactivated');
+      expect(exchange).toHaveBeenCalledTimes(2);
+      expect(end).not.toHaveBeenCalled();
+
+      await clickTryAgain(MAY_BE_SIGNED_IN);
+      expect(end).toHaveBeenCalledTimes(1);
+      expect(exchange).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(SIGNED_OUT)).toBeInTheDocument();
+      expect(screen.queryByText('account is deactivated')).toBeNull();
+      expect(screen.queryByText(MAY_BE_SIGNED_IN)).toBeNull();
+    });
+  });
+
   it('blocks the other ways while it signs out', async () => {
     end.mockReturnValue(new Promise(() => {}));
     await open();
@@ -396,7 +461,7 @@ describe('after a sign-out that failed', () => {
 
 describe('when the sign-in config cannot be read at first', () => {
   const config = { enabled: true, providerName: 'Example', proxyJwtEnabled: true };
-  beforeEach(() => getPublicConfig.mockRejectedValue({ response: { status: 503 } }));
+  beforeEach(() => getSignInConfig.mockRejectedValue({ response: { status: 503 } }));
   afterEach(() => jest.useRealTimers());
 
   it('Try again after the outage brings back every way to sign in', async () => {
@@ -406,7 +471,7 @@ describe('when the sign-in config cannot be read at first', () => {
     expect(button('Login with Example')).toBeNull();
 
     refresh.mockResolvedValue({ status: 'signed_out' });
-    getPublicConfig.mockResolvedValue(config);
+    getSignInConfig.mockResolvedValue(config);
     await click('Try again');
 
     expect(screen.getByText(/didn't sign you in/)).toBeInTheDocument();
@@ -418,7 +483,7 @@ describe('when the sign-in config cannot be read at first', () => {
     await open();
     expect(button('Login with Example')).toBeNull();
 
-    getPublicConfig.mockResolvedValue(config);
+    getSignInConfig.mockResolvedValue(config);
     login.mockRejectedValueOnce({ response: { status: 401, data: { error: 'please use SSO to log in' } } });
     await signInWithPassword();
 
@@ -428,8 +493,8 @@ describe('when the sign-in config cannot be read at first', () => {
   });
 
   it('offers Sign in again when the check that sent the person here could not read it', async () => {
-    useAuthStore.setState({ isLoading: false });
-    getPublicConfig.mockResolvedValue(config);
+    useAuthStore.setState({ isLoading: false, skippedProxyJwt: true });
+    getSignInConfig.mockResolvedValue(config);
 
     await open();
 
@@ -443,14 +508,14 @@ describe('when the sign-in config cannot be read at first', () => {
     await act(() => jest.advanceTimersByTimeAsync(20_000));
     expect(button('Login with Example')).toBeNull();
 
-    getPublicConfig.mockResolvedValue(config);
+    getSignInConfig.mockResolvedValue(config);
     await act(() => jest.advanceTimersByTimeAsync(5_000));
     expect(button('Login with Example')).toBeEnabled();
     expect(passwordField()).toBeInTheDocument();
 
-    const asked = getPublicConfig.mock.calls.length;
+    const asked = getSignInConfig.mock.calls.length;
     await act(() => jest.advanceTimersByTimeAsync(60_000));
-    expect(getPublicConfig).toHaveBeenCalledTimes(asked);
+    expect(getSignInConfig).toHaveBeenCalledTimes(asked);
     // Only the config is asked for again, never a session.
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(exchange).not.toHaveBeenCalled();
@@ -466,10 +531,11 @@ describe.each(['1', 'failed'])('a sign-in that does not finish keeps the signed-
     await open();
     await click('Sign in again');
     expect(screen.getByText(CANT_CHECK)).toBeInTheDocument();
-    expect(flag()).toBe(value);
+    // The exchange may have made a session without telling.
+    expect(flag()).toBe('failed');
 
     exchange.mockResolvedValue(ok);
-    await click('Try again');
+    await clickTryAgain(CANT_CHECK);
     expect(flag()).toBeNull();
     expect(router.replace).toHaveBeenCalledWith('/projects');
   });
@@ -508,4 +574,141 @@ it.each([
   expect(passwordField()).toHaveValue('example-password');
   expect(button('Sign In')).toBeEnabled();
   expect(loadPage).not.toHaveBeenCalled();
+});
+
+// Point of the flag: another tab signed out while this page signed in by itself.
+it.each([
+  ['ended', SIGNED_OUT],
+  ['failed', 'You may still be signed in'],
+])('says so when this page had to undo its own sign-in (%s)', async (result, title) => {
+  exchange.mockImplementation(async () => {
+    window.localStorage.setItem('fg_signed_out', '1');
+    return ok;
+  });
+  end.mockResolvedValue(result);
+
+  await open();
+
+  expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
+  expect(button('Sign in again')).toBeEnabled();
+  expect(router.replace).not.toHaveBeenCalled();
+});
+
+it('warns after Sign in again got a session but no user', async () => {
+  window.localStorage.setItem('fg_signed_out', '1');
+  exchange.mockResolvedValue(ok);
+  (authApi.getCurrentUser as jest.Mock).mockRejectedValue({ response: { status: 503 } });
+  await open();
+
+  await click('Sign in again');
+
+  expect(screen.getByText('You may still be signed in')).toBeInTheDocument();
+  expect(screen.queryByText(SIGNED_OUT)).toBeNull();
+});
+
+// The page's own read works, the one of the check does not.
+it("offers Sign in again when only the check's config read failed", async () => {
+  useAuthStore.setState({ signInConfig: { enabled: true, providerName: 'Example', proxyJwtEnabled: true } as never });
+  getSignInConfig.mockRejectedValue(new Error('offline'));
+
+  await open();
+
+  expect(exchange).not.toHaveBeenCalled();
+  expect(button('Sign in again')).toBeEnabled();
+  exchange.mockResolvedValue(ok);
+  getSignInConfig.mockResolvedValue({ enabled: true, providerName: 'Example', proxyJwtEnabled: true });
+  await click('Sign in again');
+  expect(router.replace).toHaveBeenCalledWith('/projects');
+});
+
+describe('a server that never answers', () => {
+  const never = () => new Promise<never>(() => {});
+  const wait = (ms: number) => act(() => jest.advanceTimersByTimeAsync(ms));
+  const STILL_CHECKING = /Still checking/;
+  beforeEach(() => jest.useFakeTimers());
+  // The store outlives a test, so let every limit pass before the next one.
+  afterEach(async () => {
+    await wait(60_000);
+    jest.useRealTimers();
+  });
+
+  it.each([
+    ['refresh', () => refresh.mockImplementation(never)],
+    ['config read', () => getSignInConfig.mockImplementation(never)],
+    ['exchange', () => exchange.mockImplementation(never)],
+    ['user', () => {
+      exchange.mockResolvedValue(ok);
+      (authApi.getCurrentUser as jest.Mock).mockImplementation(never);
+    }],
+  ])('the first page load offers the password form after 5 s (%s)', async (_label, arrange) => {
+    arrange();
+    await open();
+    await wait(4_999);
+    expect(passwordField()).toBeNull();
+
+    await wait(1);
+
+    await signInWithPassword();
+    expect(login).toHaveBeenCalledTimes(1);
+    expect(loadPage).toHaveBeenCalledWith('/projects');
+  });
+
+  it('the check goes on behind the form, and keeps what was typed', async () => {
+    let answer!: (result: unknown) => void;
+    refresh.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await open();
+    await wait(5_000);
+    expect(screen.getByRole('status')).toHaveTextContent(STILL_CHECKING);
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'owner' } });
+
+    await wait(10_000);
+    expect(screen.getByRole('alert')).toHaveTextContent(CANT_CHECK);
+    expect(screen.queryByText(STILL_CHECKING)).toBeNull();
+    expect(screen.getByLabelText('Username')).toHaveValue('owner');
+
+    // Too late.
+    await act(async () => answer(ok));
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('a slow check still signs in', async () => {
+    let answer!: (result: unknown) => void;
+    exchange.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await open();
+    await wait(8_000);
+
+    await act(async () => answer(ok));
+
+    expect(router.replace).toHaveBeenCalledWith('/projects');
+  });
+
+  it('Try again works as soon as the server has recovered', async () => {
+    refresh.mockImplementation(never);
+    getSignInConfig.mockImplementation(never);
+    await open();
+    await wait(15_000);
+    expect(screen.getByText(CANT_CHECK)).toBeInTheDocument();
+
+    refresh.mockResolvedValue({ status: 'signed_out' });
+    getSignInConfig.mockResolvedValue({ enabled: true, providerName: 'Example', proxyJwtEnabled: true });
+    exchange.mockResolvedValue(ok);
+    await click('Try again');
+
+    expect(exchange).toHaveBeenCalledTimes(1);
+    expect(router.replace).toHaveBeenCalledWith('/projects');
+  });
+
+  it('the ways to sign in come back by themselves after a read that hung', async () => {
+    window.localStorage.setItem('fg_signed_out', '1');
+    getSignInConfig.mockImplementation(never);
+    await open();
+    await wait(5_000);
+    expect(button('Login with Example')).toBeNull();
+
+    getSignInConfig.mockResolvedValue({ enabled: true, providerName: 'Example', proxyJwtEnabled: true });
+    await wait(5_000);
+
+    expect(button('Login with Example')).toBeEnabled();
+    expect(button('Sign in again')).toBeEnabled();
+  });
 });

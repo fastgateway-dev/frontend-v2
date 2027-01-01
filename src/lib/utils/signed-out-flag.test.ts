@@ -42,6 +42,31 @@ describe('signed-out flag', () => {
     expect(flag.signOutState()).toBe('none');
   });
 
+  it.each([
+    ['1', '1'],
+    ['failed', 'failed'],
+  ])('doubts a sign-out (%s) until told that there is no session after all', (before, after) => {
+    const flag = loadFlag();
+    window.localStorage.setItem('fg_signed_out', before);
+
+    const restore = flag.doubtSignOut();
+    expect(flag.signOutState()).toBe('failed');
+    restore();
+    expect({ ...window.localStorage }).toEqual({ fg_signed_out: after });
+  });
+
+  it('has nothing to doubt without a sign-out, nor to restore after a sign-in', () => {
+    const flag = loadFlag();
+    flag.doubtSignOut()();
+    expect(flag.signOutState()).toBe('none');
+
+    flag.markSignedOut();
+    const restore = flag.doubtSignOut();
+    flag.clearSignedOut();
+    restore();
+    expect(flag.signOutState()).toBe('none');
+  });
+
   it.each(['', '0', 'true', 'FAILED'])('reads an unknown value (%j) as signed out', (value) => {
     window.localStorage.setItem('fg_signed_out', value);
 

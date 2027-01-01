@@ -1,5 +1,6 @@
-import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig } from 'axios';
+import axios, { AxiosInstance, AxiosError, AxiosRequestConfig, InternalAxiosRequestConfig } from 'axios';
 import { loadPage } from '@/lib/utils/load-page';
+import { withTimeLimit } from '@/lib/utils/time-limit';
 
 // Requests go to the same origin; the Next.js route at app/api/v1/[...path]
 // forwards them to the backend.
@@ -166,18 +167,21 @@ const acceptToken = (token: string, isSignIn: boolean): SessionResult => {
 /**
  * Posts to an endpoint that answers with an access token, and keeps that
  * token. On any failure the current token is dropped. An answer that comes
- * after a sign-in or sign-out changes nothing. Never rejects.
+ * after a sign-in or sign-out, or once `signal` is aborted, changes nothing.
+ * Never rejects.
  */
 const requestSession = async (
   url: string,
   isSignIn: boolean,
-  onHttpError: (status: number, body: unknown) => SessionResult
+  onHttpError: (status: number, body: unknown) => SessionResult,
+  signal: AbortSignal
 ): Promise<SessionResult> => {
   const started = generation;
+  const tokenBefore = accessToken;
   let token: unknown;
   let failure: SessionResult = SESSION_UNAVAILABLE;
   try {
-    const { data } = await axios.post<{ accessToken?: unknown } | null>(url);
+    const { data } = await axios.post<{ accessToken?: unknown } | null>(url, undefined, { signal });
     // A 200 without a token isn't from the backend: an access proxy may have
     // answered with its own login page.
     token = data?.accessToken;
@@ -186,7 +190,12 @@ const requestSession = async (
       failure = onHttpError(error.response.status, error.response.data);
     }
   }
-  if (generation !== started) {
+  if (signal.aborted) {
+    return SESSION_UNAVAILABLE;
+  }
+  // A newer request may have brought a token already, when a caller that gave
+  // up on this one asked again.
+  if (generation !== started || (accessToken && accessToken !== tokenBefore)) {
     return currentSession();
   }
   if (typeof token === 'string' && token) {
@@ -199,29 +208,59 @@ const requestSession = async (
 /**
  * Makes concurrent callers of one session share one request. `request` must
  * never reject.
+ *
+ * A caller can stop waiting with `signal`, and then gets `unavailable`. Whoever
+ * asks next starts a new request. The old one goes on for the callers that
+ * still wait, and is aborted when there are none.
  */
-const shareInFlight = (request: () => Promise<SessionResult>) => {
-  let inFlight: { generation: number; result: Promise<SessionResult> } | null = null;
-  return (): Promise<SessionResult> => {
-    if (inFlight?.generation === generation) {
-      return inFlight.result;
-    }
-    const started = { generation, result: request() };
-    inFlight = started;
+const shareInFlight = (request: (signal: AbortSignal) => Promise<SessionResult>) => {
+  type Run = { generation: number; result: Promise<SessionResult>; controller: AbortController; waiting: number };
+  let inFlight: Run | null = null;
+
+  const endSharing = (run: Run) => {
+    if (inFlight === run) inFlight = null;
+  };
+
+  const start = (): Run => {
+    const controller = new AbortController();
+    const run: Run = { generation, result: request(controller.signal), controller, waiting: 0 };
     // Added before any caller's handler, so it runs first: everyone who asks
     // before the result is out shares it, and whoever asks after seeing it
     // starts a new request.
-    started.result.then(() => {
-      if (inFlight === started) inFlight = null;
+    run.result.then(() => endSharing(run));
+    inFlight = run;
+    return run;
+  };
+
+  return (signal?: AbortSignal): Promise<SessionResult> => {
+    if (signal?.aborted) return Promise.resolve(SESSION_UNAVAILABLE);
+    const run = inFlight?.generation === generation ? inFlight : start();
+    run.waiting += 1;
+    if (!signal) return run.result;
+
+    return new Promise((resolve) => {
+      const giveUp = () => {
+        resolve(SESSION_UNAVAILABLE);
+        endSharing(run);
+        run.waiting -= 1;
+        if (run.waiting === 0) run.controller.abort();
+      };
+      signal.addEventListener('abort', giveUp);
+      run.result.then((result) => {
+        signal.removeEventListener('abort', giveUp);
+        resolve(result);
+      });
     });
-    return started.result;
   };
 };
 
 /** Exchanges the refresh cookie for a new access token. Never rejects. */
-export const refreshSession = shareInFlight(() =>
-  requestSession('/api/v1/auth/refresh', false, (status) =>
-    status === 401 ? { status: 'signed_out' } : SESSION_UNAVAILABLE
+export const refreshSession = shareInFlight((signal) =>
+  requestSession(
+    '/api/v1/auth/refresh',
+    false,
+    (status) => (status === 401 ? { status: 'signed_out' } : SESSION_UNAVAILABLE),
+    signal
   )
 );
 
@@ -235,14 +274,19 @@ const errorText = (body: unknown): string | undefined => {
  * Only for the check on page load: after a 401 in the middle of work, it could
  * repeat the failed request as a different person. Never rejects.
  */
-export const exchangeProxyJwt = shareInFlight(() =>
-  requestSession('/api/v1/auth/proxy-jwt', true, (status, body) => {
-    if (status === 401) return { status: 'signed_out' };
-    if (status === 403) {
-      return { status: 'denied', reason: errorText(body) ?? 'You are not allowed to sign in.' };
-    }
-    return SESSION_UNAVAILABLE;
-  })
+export const exchangeProxyJwt = shareInFlight((signal) =>
+  requestSession(
+    '/api/v1/auth/proxy-jwt',
+    true,
+    (status, body) => {
+      if (status === 401) return { status: 'signed_out' };
+      if (status === 403) {
+        return { status: 'denied', reason: errorText(body) ?? 'You are not allowed to sign in.' };
+      }
+      return SESSION_UNAVAILABLE;
+    },
+    signal
+  )
 );
 
 /**
@@ -279,25 +323,12 @@ const requestSignOut = async (signal: AbortSignal): Promise<SignOutResult> => {
   return session.status === 'ok' && (await postLogout(session.accessToken, signal)) === 204 ? 'ended' : 'failed';
 };
 
-// Longer than the backend needs to fetch an access proxy's keys on a refresh.
-const SIGN_OUT_TIMEOUT_MS = 15_000;
-
-/** Gives up after a while, because the page waits for the result before it leaves. */
-const requestSignOutInTime = async (): Promise<SignOutResult> => {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<SignOutResult>((resolve) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      resolve('failed');
-    }, SIGN_OUT_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([requestSignOut(controller.signal), timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-};
+/**
+ * How long a page waits for a session to be checked, started or ended before it
+ * goes on without an answer. Longer than the backend needs to fetch an access
+ * proxy's keys.
+ */
+export const SESSION_LIMIT_MS = 15_000;
 
 /**
  * Ends the session on the server, and drops it here whatever the server says.
@@ -305,7 +336,7 @@ const requestSignOutInTime = async (): Promise<SignOutResult> => {
  * when it has expired. Calls at the same time share one run. Never rejects.
  */
 export const endSession = (): Promise<SignOutResult> => {
-  endingSession ??= requestSignOutInTime().finally(() => {
+  endingSession ??= withTimeLimit<SignOutResult>(SESSION_LIMIT_MS, requestSignOut, 'failed').finally(() => {
     clearTokens();
     endingSession = null;
   });
@@ -353,7 +384,15 @@ export const authorizedFetch = async (input: string, init: RequestInit = {}): Pr
 // refreshing and retrying them would loop or hide the real error.
 const NO_TOKEN_PATHS = ['/auth/login', '/auth/refresh', '/auth/proxy-jwt', '/auth/sso/config'];
 
-type OwnedRequestConfig = InternalAxiosRequestConfig & { _owner?: Owner; _retry?: boolean };
+/**
+ * A request of the sign-in check. With `_limitsRefresh`, its signal also ends
+ * the wait for the refresh after a 401. Other requests wait for that refresh as
+ * long as it takes, because others may need the new token too.
+ */
+export type SignInCheckConfig = AxiosRequestConfig & { _limitsRefresh?: boolean };
+
+type OwnedRequestConfig = InternalAxiosRequestConfig &
+  Pick<SignInCheckConfig, '_limitsRefresh'> & { _owner?: Owner; _retry?: boolean };
 
 // `synchronous` runs this inside the caller's own call, so the request is
 // bound to the person, and given their token, before anything can change. It
@@ -392,7 +431,8 @@ apiClient.interceptors.response.use(
       request._retry = true;
 
       const started = generation;
-      const session = await refreshSession();
+      const limit = request._limitsRefresh ? (request.signal as AbortSignal | undefined) : undefined;
+      const session = await refreshSession(limit);
       if (generation !== started || !isStillFor(owner)) {
         return Promise.reject(error);
       }

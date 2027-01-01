@@ -7,12 +7,15 @@ import {
   exchangeProxyJwt,
   getAccessToken,
   refreshSession,
-  ssoApi,
+  SESSION_LIMIT_MS,
   watchSession,
+  type SessionResult,
 } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
+import { withTimeLimit } from '@/lib/utils/time-limit';
 import {
   clearSignedOut,
+  doubtSignOut,
   isSignedOut,
   markSignedOut,
   markSignOutFailed,
@@ -21,6 +24,9 @@ import {
 import { usePermissionsStore } from './permissions';
 
 export const CANT_CHECK_SIGN_IN = "Can't check your sign-in";
+
+/** How long the sign-in check waits for the config. Short, as it can do without. */
+const CONFIG_LIMIT_MS = 5_000;
 
 /** What a check of the sign-in found. */
 interface SignInState {
@@ -32,10 +38,18 @@ interface SignInState {
   unavailable: boolean;
   /** Why the access proxy's identity did not sign the person in, as plain text. */
   signInError: string | null;
+  /**
+   * Nobody is signed in, and the access proxy's identity was not tried: the
+   * config could not be read, or a password sign-in stopped the check.
+   */
+  skippedProxyJwt: boolean;
 }
 
 interface AuthState extends SignInState {
-  /** Starts the session. The caller then leaves with a full page load. */
+  /**
+   * Starts the session. The caller then leaves with a full page load. A check
+   * that is still running is stopped first.
+   */
   login: (username: string, password: string) => Promise<void>;
   /**
    * Signs out and leaves for the login page with a full page load. The
@@ -46,19 +60,21 @@ interface AuthState extends SignInState {
   retrySignOut: () => Promise<void>;
   /**
    * Finds out who is signed in, and signs in with the access proxy's JWT when
-   * nobody is. Calls at the same time share one run. Never rejects.
+   * nobody is. Calls at the same time share one run. Never rejects, and gives
+   * up on a request that gets no answer.
    */
   checkAuth: () => Promise<void>;
   /**
    * The same check when the person asks to be signed in: it runs in spite of an
    * earlier sign-out. Only when it succeeds does it clear the signed-out flag.
+   * From when it may have started a session until then, the flag says "failed".
    */
   signInAgain: () => Promise<void>;
   /** The public sign-in config, or null while it could not be read. */
   signInConfig: SSOPublicConfig | null;
   /**
-   * Reads that config afresh and tells whether that worked. A failure keeps the
-   * one there is. Never rejects.
+   * Reads that config afresh and tells whether that worked. A failure, or no
+   * answer in a few seconds, keeps the one there is. Never rejects.
    */
   loadSignInConfig: () => Promise<boolean>;
 }
@@ -69,12 +85,13 @@ const SIGNED_OUT: SignInState = {
   isAuthenticated: false,
   unavailable: false,
   signInError: null,
+  skippedProxyJwt: false,
 };
 const UNAVAILABLE: SignInState = { ...SIGNED_OUT, unavailable: true };
 
-const fetchSignInConfig = async (): Promise<SSOPublicConfig | null> => {
+const fetchSignInConfig = async (signal: AbortSignal): Promise<SSOPublicConfig | null> => {
   try {
-    const config = await ssoApi.getPublicConfig();
+    const config = await authApi.getSignInConfig(signal);
     // Anything else is not from the backend: an access proxy may have answered.
     return config && typeof config === 'object' ? config : null;
   } catch {
@@ -87,12 +104,12 @@ const fetchSignInConfig = async (): Promise<SSOPublicConfig | null> => {
  * The flag says "failed" while the new session may be valid.
  */
 const endUnwantedSession = async (): Promise<void> => {
-  const before = signOutState();
-  markSignOutFailed();
-  const result = await endSession();
-  // Another tab may have changed the flag meanwhile; then that stands.
-  if (result !== 'failed' && before === 'done' && isSignedOut()) {
-    markSignedOut();
+  const restore = doubtSignOut();
+  if ((await endSession()) === 'failed') {
+    // Another tab may have written meanwhile that its own sign-out is done.
+    doubtSignOut();
+  } else {
+    restore();
   }
 };
 
@@ -106,24 +123,36 @@ const isUnauthorized = (error: unknown) =>
 const signOut = async (isRetry: boolean): Promise<void> => {
   const before = signOutState();
   // A retry that finds "done" comes after another tab has finished the sign-out.
-  if (!isRetry || before !== 'done') markSignOutFailed();
+  const isDoneElsewhere = isRetry && before === 'done';
+  if (!isDoneElsewhere) markSignOutFailed();
   const result = await endSession();
   // After a failure, having no session here doesn't show that the sessions in
   // other browsers ended.
   const hasFailedBefore = isRetry || before === 'failed';
   if (result === 'ended' || (result === 'no_session' && !hasFailedBefore)) {
     markSignedOut();
+  } else if (result === 'failed' && !isDoneElsewhere) {
+    // Another tab may have put back "done" meanwhile.
+    doubtSignOut();
   }
 };
 
-type ReadSignInConfig = () => Promise<SSOPublicConfig | null>;
+interface Check {
+  /** The person asked to be signed in, so an earlier sign-out doesn't count. */
+  isAsked: boolean;
+  /** Aborted to make the check end at once. Every wait in it must follow this. */
+  stop: AbortSignal;
+  readConfig: () => Promise<SSOPublicConfig | null>;
+}
+
+const askForSession = (request: (signal: AbortSignal) => Promise<SessionResult>, stop: AbortSignal) =>
+  withTimeLimit<SessionResult>(SESSION_LIMIT_MS, request, { status: 'unavailable' }, stop);
 
 /**
  * Makes sure there is an access token. Returns null when there is one, or else
- * the state to show. `isAsked`: the person asked to be signed in, so an earlier
- * sign-out doesn't count.
+ * the state to show.
  */
-const findSession = async (isAsked: boolean, readConfig: ReadSignInConfig): Promise<SignInState | null> => {
+const findSession = async ({ isAsked, stop, readConfig }: Check): Promise<SignInState | null> => {
   const mustStaySignedOut = () => !isAsked && isSignedOut();
 
   // The access token is only in memory, so after a page load there is none:
@@ -133,15 +162,20 @@ const findSession = async (isAsked: boolean, readConfig: ReadSignInConfig): Prom
   // Every sign-in clears the flag. A session that is still there next to it is
   // one that a sign-out could not end, so don't take it up again.
   if (mustStaySignedOut()) return SIGNED_OUT;
-  const session = await refreshSession();
-  if (session.status === 'ok') return null;
+  const session = await askForSession(refreshSession, stop);
+  if (session.status === 'ok') {
+    if (isAsked) doubtSignOut();
+    return null;
+  }
   if (session.status !== 'signed_out') return UNAVAILABLE;
 
   // The flag is read again after each wait: another tab may have signed out.
-  const config = await readConfig();
-  if (!config?.proxyJwtEnabled || mustStaySignedOut()) return SIGNED_OUT;
+  const config = await withTimeLimit(CONFIG_LIMIT_MS, readConfig, null, stop);
+  if (!config) return { ...SIGNED_OUT, skippedProxyJwt: true };
+  if (!config.proxyJwtEnabled || mustStaySignedOut()) return SIGNED_OUT;
 
-  const exchange = await exchangeProxyJwt();
+  const restoreSignOut = doubtSignOut();
+  const exchange = await askForSession(exchangeProxyJwt, stop);
   switch (exchange.status) {
     case 'ok':
       if (mustStaySignedOut()) {
@@ -150,27 +184,31 @@ const findSession = async (isAsked: boolean, readConfig: ReadSignInConfig): Prom
       }
       return null;
     case 'denied':
+      restoreSignOut();
       return { ...SIGNED_OUT, signInError: exchange.reason };
     case 'unavailable':
+      // There may be a session all the same, if only the answer got lost.
+      doubtSignOut();
       return { ...SIGNED_OUT, signInError: CANT_CHECK_SIGN_IN };
     default:
+      restoreSignOut();
       return SIGNED_OUT;
   }
 };
 
 /** Returns null when a sign-out overtook the check: then there is nothing to change. */
-const findSignInState = async (isAsked: boolean, readConfig: ReadSignInConfig): Promise<SignInState | null> => {
+const findSignInState = async (check: Check): Promise<SignInState | null> => {
   let refused = false;
   for (;;) {
-    const failure = await findSession(isAsked, readConfig);
+    const failure = await findSession(check);
     if (failure) return failure;
 
     const isCurrent = watchSession();
     try {
-      const user = await authApi.getCurrentUser();
+      const user = await withTimeLimit<User | null>(SESSION_LIMIT_MS, authApi.getCurrentUser, null, check.stop);
       if (isCurrent()) {
-        // Anything else is not from the backend: an access proxy may have
-        // answered with its own login page.
+        // Anything else is no answer, or not the backend's: an access proxy may
+        // have answered with its own login page.
         return user?.id ? { ...SIGNED_OUT, user, isAuthenticated: true } : UNAVAILABLE;
       }
     } catch (error) {
@@ -193,23 +231,25 @@ const findSignInState = async (isAsked: boolean, readConfig: ReadSignInConfig): 
 };
 
 export const useAuthStore = create<AuthState>((set, get) => {
-  let running: { isAsked: boolean; done: Promise<void> } | null = null;
+  let running: { isAsked: boolean; stop: () => void; done: Promise<void> } | null = null;
   let readingConfig: Promise<SSOPublicConfig | null> | null = null;
 
-  const readConfig: ReadSignInConfig = () => {
-    readingConfig ??= fetchSignInConfig()
-      .then((config) => {
-        if (config) set({ signInConfig: config });
-        return config;
-      })
-      .finally(() => {
-        readingConfig = null;
-      });
-    return readingConfig;
+  // Callers at the same time share one read, unless `isFresh`: the read there is
+  // may be stuck although the server has recovered.
+  const readConfig = (isFresh = false): Promise<SSOPublicConfig | null> => {
+    if (readingConfig && !isFresh) return readingConfig;
+    const reading = withTimeLimit(CONFIG_LIMIT_MS, fetchSignInConfig, null).then((config) => {
+      if (config) set({ signInConfig: config });
+      if (readingConfig === reading) readingConfig = null;
+      return config;
+    });
+    readingConfig = reading;
+    return reading;
   };
 
-  const check = async (isAsked: boolean) => {
-    const state = await findSignInState(isAsked, readConfig);
+  const check = async (isAsked: boolean, stop: AbortSignal) => {
+    const found = await findSignInState({ isAsked, stop, readConfig: () => readConfig(isAsked) });
+    const state = stop.aborted ? { ...SIGNED_OUT, skippedProxyJwt: true } : found;
     if (!state) return;
     if (state.isAuthenticated && isAsked) {
       clearSignedOut();
@@ -221,10 +261,11 @@ export const useAuthStore = create<AuthState>((set, get) => {
   };
 
   const startCheck = (isAsked: boolean): Promise<void> => {
-    const done = check(isAsked).finally(() => {
+    const controller = new AbortController();
+    const done = check(isAsked, controller.signal).finally(() => {
       running = null;
     });
-    running = { isAsked, done };
+    running = { isAsked, stop: () => controller.abort(), done };
     return done;
   };
 
@@ -233,6 +274,12 @@ export const useAuthStore = create<AuthState>((set, get) => {
     isLoading: true,
 
     login: async (username, password) => {
+      // A late answer to the check could put the access proxy's identity in
+      // place of this sign-in.
+      while (running) {
+        running.stop();
+        await running.done;
+      }
       await authApi.login({ username, password });
       clearSignedOut();
     },

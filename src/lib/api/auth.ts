@@ -1,5 +1,14 @@
 import apiClient, { setAccessToken, getAccessToken, clearTokens, watchSession } from './client';
-import type { LoginRequest, LoginResponse, User, ApiToken, ApiTokenCapabilities, ChangePasswordRequest } from '@/types';
+import type { SignInCheckConfig } from './client';
+import type {
+  LoginRequest,
+  LoginResponse,
+  SSOPublicConfig,
+  User,
+  ApiToken,
+  ApiTokenCapabilities,
+  ChangePasswordRequest,
+} from '@/types';
 
 export const authApi = {
   login: async (data: LoginRequest): Promise<LoginResponse> => {
@@ -13,8 +22,16 @@ export const authApi = {
     return response.data;
   },
 
-  getCurrentUser: async (): Promise<User> => {
-    const response = await apiClient.get<User>('/auth/me');
+  /** For the sign-in check. Aborting `signal` also ends the wait for a refresh after a 401. */
+  getCurrentUser: async (signal?: AbortSignal): Promise<User> => {
+    const config: SignInCheckConfig = { signal, _limitsRefresh: true };
+    const response = await apiClient.get<User>('/auth/me', config);
+    return response.data;
+  },
+
+  /** The ways to sign in, readable without a session. */
+  getSignInConfig: async (signal?: AbortSignal): Promise<SSOPublicConfig> => {
+    const response = await apiClient.get<SSOPublicConfig>('/auth/sso/config', { signal });
     return response.data;
   },
 

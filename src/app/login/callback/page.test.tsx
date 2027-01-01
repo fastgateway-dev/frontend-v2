@@ -5,7 +5,10 @@ import { refreshSession } from '@/lib/api/client';
 const router = { push: jest.fn() };
 const params = new URLSearchParams();
 jest.mock('next/navigation', () => ({ useRouter: () => router, useSearchParams: () => params }));
-jest.mock('@/lib/api/client', () => ({ refreshSession: jest.fn() }));
+jest.mock('@/lib/api/client', () => ({
+  ...jest.requireActual('@/lib/api/client'),
+  refreshSession: jest.fn(),
+}));
 
 const open = async (session: unknown, flag = '1') => {
   window.localStorage.setItem('fg_signed_out', flag);
@@ -28,4 +31,29 @@ it('one that did not complete keeps it', async () => {
 
   expect(screen.getByText('Sign-in did not complete. Please try again.')).toBeInTheDocument();
   expect(router.push).not.toHaveBeenCalled();
+});
+
+// The OIDC sign-in has left a session, so "signed out" would not be true.
+it('one that could not be checked says that a session may be valid', async () => {
+  await expect(open({ status: 'unavailable' })).resolves.toBe('failed');
+
+  expect(screen.getByText('Sign-in did not complete. Please try again.')).toBeInTheDocument();
+});
+
+it('gives up on a refresh that never answers', async () => {
+  jest.useFakeTimers();
+  try {
+    await open(new Promise(() => {}));
+    expect(window.localStorage.getItem('fg_signed_out')).toBe('failed');
+    await act(() => jest.advanceTimersByTimeAsync(14_999));
+    expect(screen.getByText('Completing sign in...')).toBeInTheDocument();
+
+    await act(() => jest.advanceTimersByTimeAsync(1));
+
+    expect(screen.getByText('Sign-in did not complete. Please try again.')).toBeInTheDocument();
+    expect((refreshSession as jest.Mock).mock.lastCall[0].aborted).toBe(true);
+    expect(router.push).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
 });

@@ -2,8 +2,9 @@
 
 import { useEffect, useState, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { refreshSession } from '@/lib/api/client';
-import { clearSignedOut } from '@/lib/utils/signed-out-flag';
+import { refreshSession, SESSION_LIMIT_MS, type SessionResult } from '@/lib/api/client';
+import { clearSignedOut, doubtSignOut } from '@/lib/utils/signed-out-flag';
+import { withTimeLimit } from '@/lib/utils/time-limit';
 
 function CallbackContent() {
   const router = useRouter();
@@ -21,7 +22,10 @@ function CallbackContent() {
     // The SSO callback left the refresh token in an HttpOnly cookie; exchange
     // it for an access token. No token is ever passed in this page's URL.
     let cancelled = false;
-    refreshSession().then((session) => {
+    // That cookie is a session, whatever an earlier sign-out said.
+    const restoreSignOut = doubtSignOut();
+    withTimeLimit<SessionResult>(SESSION_LIMIT_MS, refreshSession, { status: 'unavailable' }).then((session) => {
+      if (session.status === 'signed_out') restoreSignOut();
       if (cancelled) return;
       if (session.status !== 'ok') {
         setError('Sign-in did not complete. Please try again.');
