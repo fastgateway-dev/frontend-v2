@@ -19,6 +19,15 @@ function answer(status: number, data: unknown) {
   };
 }
 
+it.each([[{}], ['<html></html>'], ['']])('login rejects when the answer holds no token (%j)', async (data) => {
+  clearTokens();
+  answer(200, data);
+
+  await expect(authApi.login({ username: 'ana', password: 'example-password' })).rejects.toBeInstanceOf(Error);
+
+  expect(getAccessToken()).toBeNull();
+});
+
 describe('authApi.changePassword', () => {
   beforeEach(() => setAccessToken(before));
   afterEach(() => clearTokens());

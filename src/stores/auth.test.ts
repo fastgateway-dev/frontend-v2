@@ -4,6 +4,7 @@ import { usePermissionsStore } from './permissions';
 import {
   authApi,
   clearTokens,
+  endSession,
   exchangeProxyJwt,
   getAccessToken,
   refreshSession,
@@ -20,7 +21,8 @@ jest.mock('@/lib/api', () => {
     refreshSession: jest.fn(),
     exchangeProxyJwt: jest.fn(),
     ssoApi: { getPublicConfig: jest.fn() },
-    authApi: { login: jest.fn(), logout: jest.fn(), getCurrentUser: jest.fn() },
+    endSession: jest.fn(),
+    authApi: { login: jest.fn(), getCurrentUser: jest.fn() },
     permissionsApi: {},
   };
 });
@@ -29,6 +31,7 @@ jest.mock('@/lib/utils/load-page', () => ({ loadPage: jest.fn() }));
 const api = authApi as jest.Mocked<typeof authApi>;
 const refresh = refreshSession as jest.Mock;
 const exchange = exchangeProxyJwt as jest.Mock;
+const end = endSession as jest.Mock;
 const getPublicConfig = ssoApi.getPublicConfig as jest.Mock;
 const store = () => useAuthStore.getState();
 
@@ -36,6 +39,12 @@ const tokenOf = (userId: string) =>
   ['header', Buffer.from(JSON.stringify({ userId })).toString('base64url'), 'signature'].join('.');
 const ana = { id: 'ana', username: 'ana', email: 'ana@example.com' } as never;
 const ben = { id: 'ben', username: 'ben', email: 'ben@example.com' } as never;
+
+// The real endSession always drops the token.
+const ends = (result: string) => async () => {
+  clearTokens();
+  return result;
+};
 
 // What the backend does with a session that is fine: a token for `userId`.
 const gives = (userId: string) => async () => {
@@ -63,6 +72,7 @@ beforeEach(() => {
   useAuthStore.setState(initial, true);
   usePermissionsStore.setState({ permissionsCache: { p1: { isOwner: true } as never } });
   api.getCurrentUser.mockResolvedValue(ana);
+  end.mockImplementation(ends('ended'));
   getPublicConfig.mockResolvedValue({ enabled: false, proxyJwtEnabled: true });
 });
 
@@ -117,11 +127,13 @@ describe('checkAuth', () => {
       expect(store()).toMatchObject({ ...signedOut, user: ana, isAuthenticated: true });
     });
 
-    it('asks for nothing more with the signed-out flag', async () => {
+    // A flag next to a live cookie means that a sign-out failed.
+    it('asks for nothing at all with the signed-out flag', async () => {
       setFlag();
 
       await store().checkAuth();
 
+      expect(refresh).not.toHaveBeenCalled();
       expect(getPublicConfig).not.toHaveBeenCalled();
       expect(exchange).not.toHaveBeenCalled();
       expect(store()).toMatchObject(signedOut);
@@ -296,24 +308,44 @@ describe('checkAuth', () => {
   });
 });
 
-it.each(['works', 'fails'])('logout leaves with a full page load when the request %s', async (end) => {
+it.each([
+  ['ended', '/login'],
+  ['no_session', '/login'],
+  ['failed', '/login?signOut=failed'],
+])('logout leaves with a full page load when the result is %s', async (result, path) => {
   setAccessToken(tokenOf('ana'));
   useAuthStore.setState({ user: ana, isAuthenticated: true, isLoading: false });
-  if (end === 'fails') api.logout.mockRejectedValue(new Error('offline'));
+  end.mockImplementation(ends(result));
 
   await store().logout();
 
   expect(getAccessToken()).toBeNull();
   expect(store()).toMatchObject({ user: null, isAuthenticated: false });
   expect(usePermissionsStore.getState().permissionsCache).toEqual({});
-  expect((loadPage as jest.Mock).mock.calls).toEqual([['/login']]);
+  expect((loadPage as jest.Mock).mock.calls).toEqual([[path]]);
   expect(flag()).toBe('1');
+});
+
+// A refused refresh after a failure says only that this browser has no session.
+it.each([
+  ['ended', 'ended'],
+  ['no_session', 'unconfirmed'],
+  ['failed', 'failed'],
+])('retrySignOut stays on the page and turns %s into %s', async (result, outcome) => {
+  end.mockImplementation(ends(result));
+
+  await expect(store().retrySignOut()).resolves.toBe(outcome);
+
+  expect(flag()).toBe('1');
+  expect(loadPage).not.toHaveBeenCalled();
+  expect(store()).toMatchObject({ user: null, isAuthenticated: false });
 });
 
 it('logout sets the flag before it asks the backend, so no tab signs in meanwhile', async () => {
   let during: string | null = null;
-  api.logout.mockImplementation(async () => {
+  end.mockImplementation(async () => {
     during = flag();
+    return 'ended';
   });
 
   await store().logout();

@@ -241,6 +241,52 @@ export const exchangeProxyJwt = shareInFlight(() =>
   })
 );
 
+/**
+ * How a sign-out ended. `no_session`: the server refused this browser's
+ * session, so there was none to end. That says nothing about other browsers.
+ * `failed`: the session may still be valid.
+ */
+export type SignOutResult = 'ended' | 'no_session' | 'failed';
+
+/** Asks the server to end every session of the person. Returns the status, or null without an answer. */
+const postLogout = async (token: string): Promise<number | null> => {
+  try {
+    const { status } = await axios.post('/api/v1/auth/logout', undefined, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    return status;
+  } catch (error) {
+    return axios.isAxiosError(error) ? (error.response?.status ?? null) : null;
+  }
+};
+
+const requestSignOut = async (): Promise<SignOutResult> => {
+  if (accessToken) {
+    const status = await postLogout(accessToken);
+    if (status === 204) return 'ended';
+    // The token was refused, but the refresh cookie may still be good.
+    if (status !== 401 && status !== 403) return 'failed';
+  }
+  const session = await refreshSession();
+  if (session.status === 'signed_out') return 'no_session';
+  return session.status === 'ok' && (await postLogout(session.accessToken)) === 204 ? 'ended' : 'failed';
+};
+
+let endingSession: Promise<SignOutResult> | null = null;
+
+/**
+ * Ends the session on the server, and drops it here whatever the server says.
+ * Signing out needs an access token, so this gets one when there is none or
+ * when it has expired. Calls at the same time share one run. Never rejects.
+ */
+export const endSession = (): Promise<SignOutResult> => {
+  endingSession ??= requestSignOut().finally(() => {
+    clearTokens();
+    endingSession = null;
+  });
+  return endingSession;
+};
+
 const OTHER_PERSON_MESSAGE = 'Not sent: a different person is signed in now.';
 
 /**

@@ -671,6 +671,91 @@ describe('api client tokens', () => {
       expect(sends).toEqual([`Bearer ${A}`]);
     });
 
+    describe('endSession', () => {
+      type Answer = number | 'offline' | string;
+
+      // Answers each request in turn: a status, no answer, or a refreshed token.
+      // Records what was sent, with the token of each sign-out.
+      function script(answers: Answer[]) {
+        const sent: string[] = [];
+        postSpy.mockImplementation(async (url: string, _body?: unknown, config?: { headers?: Record<string, string> }) => {
+          const auth = config?.headers?.Authorization;
+          sent.push(url.replace('/api/v1/auth/', '') + (auth ? ` ${auth}` : ''));
+          const answer = answers.shift();
+          if (answer === undefined) throw new Error('unexpected request');
+          if (answer === 'offline') throw networkError();
+          if (typeof answer === 'string') return { status: 200, data: { accessToken: answer } };
+          if (answer >= 400) throw httpError(answer);
+          return { status: answer, data: '' };
+        });
+        return sent;
+      }
+
+      it.each([
+        ['the server ends it', [204], 'ended', [`logout Bearer ${A}`]],
+        ['the server fails', [500], 'failed', [`logout Bearer ${A}`]],
+        ['the gateway fails', [502], 'failed', [`logout Bearer ${A}`]],
+        ['there is no answer', ['offline'], 'failed', [`logout Bearer ${A}`]],
+        // An access proxy's own page, for example.
+        ['something else answers', [200], 'failed', [`logout Bearer ${A}`]],
+        ['the token expired', [401, A2, 204], 'ended', [`logout Bearer ${A}`, 'refresh', `logout Bearer ${A2}`]],
+        ['the token expired and the repeat fails', [401, A2, 503], 'failed', [`logout Bearer ${A}`, 'refresh', `logout Bearer ${A2}`]],
+        ['the token is refused twice', [401, A2, 401], 'failed', [`logout Bearer ${A}`, 'refresh', `logout Bearer ${A2}`]],
+        ['the session is over already', [401, 401], 'no_session', [`logout Bearer ${A}`, 'refresh']],
+        ['the account is disabled', [403, 401], 'no_session', [`logout Bearer ${A}`, 'refresh']],
+        ['the session cannot be checked', [401, 503], 'failed', [`logout Bearer ${A}`, 'refresh']],
+      ] as [string, Answer[], string, string[]][])('when %s', async (_label, answers, result, requests) => {
+        const client = loadClient();
+        const location = stubLocation('/projects');
+        client.setAccessToken(A);
+        const sent = script(answers);
+
+        await expect(client.endSession()).resolves.toBe(result);
+
+        expect(sent).toEqual(requests);
+        // Whatever happened, this page is signed in no longer, and the caller
+        // decides where it goes.
+        expect(client.getAccessToken()).toBeNull();
+        expect(location.href).toBe('/projects');
+      });
+
+      it.each([
+        [[A, 204], 'ended', ['refresh', `logout Bearer ${A}`]],
+        [[A, 500], 'failed', ['refresh', `logout Bearer ${A}`]],
+        [[401], 'no_session', ['refresh']],
+        [['offline'], 'failed', ['refresh']],
+      ] as [Answer[], string, string[]][])('gets a token first after a reload (%j: %s)', async (answers, result, requests) => {
+        const client = loadClient();
+        const sent = script(answers);
+
+        await expect(client.endSession()).resolves.toBe(result);
+
+        expect(sent).toEqual(requests);
+        expect(client.getAccessToken()).toBeNull();
+      });
+
+      it('shares one run between calls at the same time', async () => {
+        const client = loadClient();
+        client.setAccessToken(A);
+        const sent = script([500]);
+
+        await expect(Promise.all([client.endSession(), client.endSession()])).resolves.toEqual(['failed', 'failed']);
+
+        expect(sent).toEqual([`logout Bearer ${A}`]);
+      });
+
+      it("does not end another person's session from this person's page", async () => {
+        const client = loadClient();
+        stubLocation('/projects');
+        client.setAccessToken(A);
+        const sent = script([401, B]);
+
+        await expect(client.endSession()).resolves.toBe('failed');
+
+        expect(sent).toEqual([`logout Bearer ${A}`, 'refresh']);
+      });
+    });
+
     describe('watchSession', () => {
       const exchange = async (client: Client, token: string, name: 'refreshSession' | 'exchangeProxyJwt') => {
         postSpy.mockResolvedValue({ data: { accessToken: token } });

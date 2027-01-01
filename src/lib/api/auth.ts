@@ -4,17 +4,13 @@ import type { LoginRequest, LoginResponse, User, ApiToken, ApiTokenCapabilities,
 export const authApi = {
   login: async (data: LoginRequest): Promise<LoginResponse> => {
     const response = await apiClient.post<LoginResponse>('/auth/login', data);
+    if (typeof response.data?.accessToken !== 'string') {
+      // Not from the backend: an access proxy may have answered instead.
+      throw new Error('The sign-in answer holds no access token');
+    }
     // The refresh token arrives as an HttpOnly cookie, not in this body.
     setAccessToken(response.data.accessToken);
     return response.data;
-  },
-
-  logout: async (): Promise<void> => {
-    try {
-      await apiClient.post('/auth/logout');
-    } finally {
-      clearTokens();
-    }
   },
 
   getCurrentUser: async (): Promise<User> => {

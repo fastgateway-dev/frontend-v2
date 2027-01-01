@@ -30,6 +30,7 @@ export {
   watchSession,
   refreshSession,
   exchangeProxyJwt,
+  endSession,
   authorizedFetch,
 } from './client';
-export type { SessionResult } from './client';
+export type { SessionResult, SignOutResult } from './client';

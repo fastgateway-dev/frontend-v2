@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { AuthGuard } from './auth-guard';
 import HomePage from '@/app/page';
 import { useAuthStore } from '@/stores/auth';
-import { authApi, clearTokens, exchangeProxyJwt, refreshSession, ssoApi } from '@/lib/api';
+import { authApi, clearTokens, endSession, exchangeProxyJwt, refreshSession, ssoApi } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
 
 const router = { push: jest.fn(), replace: jest.fn() };
@@ -13,7 +13,8 @@ jest.mock('@/lib/api', () => ({
   refreshSession: jest.fn(),
   exchangeProxyJwt: jest.fn(),
   ssoApi: { getPublicConfig: jest.fn() },
-  authApi: { getCurrentUser: jest.fn(), logout: jest.fn() },
+  endSession: jest.fn(),
+  authApi: { getCurrentUser: jest.fn() },
   permissionsApi: {},
 }));
 jest.mock('@/lib/utils/load-page', () => ({ loadPage: jest.fn() }));
@@ -82,6 +83,7 @@ it('does not navigate on an earlier result while it checks again', async () => {
 
 it('hides the page and does not navigate by itself while a sign-out leaves it', async () => {
   refresh.mockResolvedValue(ok);
+  (endSession as jest.Mock).mockResolvedValue('ended');
   await open();
 
   await act(() => useAuthStore.getState().logout());

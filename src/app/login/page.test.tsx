@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import LoginPage from './page';
 import { useAuthStore } from '@/stores/auth';
-import { authApi, clearTokens, exchangeProxyJwt, refreshSession, ssoApi } from '@/lib/api';
+import { authApi, clearTokens, endSession, exchangeProxyJwt, refreshSession, ssoApi } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
 
 let query = '';
@@ -15,6 +15,7 @@ jest.mock('@/lib/api', () => ({
   ...jest.requireActual('@/lib/api/client'),
   refreshSession: jest.fn(),
   exchangeProxyJwt: jest.fn(),
+  endSession: jest.fn(),
   ssoApi: { getPublicConfig: jest.fn(), getAuthorizeUrl: () => '#' },
   authApi: { login: jest.fn(), getCurrentUser: jest.fn() },
   permissionsApi: {},
@@ -25,6 +26,7 @@ const refresh = refreshSession as jest.Mock;
 const exchange = exchangeProxyJwt as jest.Mock;
 const getPublicConfig = ssoApi.getPublicConfig as jest.Mock;
 const login = authApi.login as jest.Mock;
+const end = endSession as jest.Mock;
 
 const CANT_CHECK = "Can't check your sign-in";
 const SIGNED_OUT = "You're signed out";
@@ -269,13 +271,144 @@ it('shows no password-change notice otherwise', async () => {
   expect(screen.queryByText(PASSWORD_CHANGED)).toBeNull();
 });
 
-it('a refused password shows an error and leaves the page usable', async () => {
+describe('after a sign-out that failed', () => {
+  const MAY_BE_SIGNED_IN = 'You may still be signed in';
+
+  beforeEach(() => {
+    window.localStorage.setItem('fg_signed_out', '1');
+    query = 'signOut=failed';
+  });
+
+  it('says so instead of claiming it worked, and offers every way to sign in', async () => {
+    await open();
+
+    expect(screen.getByRole('alert')).toHaveTextContent(MAY_BE_SIGNED_IN);
+    expect(screen.getByRole('heading', { name: MAY_BE_SIGNED_IN })).toBeInTheDocument();
+    expect(screen.queryByText(SIGNED_OUT)).toBeNull();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(end).not.toHaveBeenCalled();
+    expect(button('Sign in again')).toBeEnabled();
+    await expectOtherWays();
+    expect(window.localStorage.getItem('fg_signed_out')).toBeNull();
+  });
+
+  it('Try again shows the normal signed-out page once it works', async () => {
+    end.mockResolvedValue('failed');
+    await open();
+
+    await click('Try again');
+    expect(screen.getByRole('alert')).toHaveFocus();
+    expect(screen.getByRole('alert')).toHaveTextContent(MAY_BE_SIGNED_IN);
+    expect(screen.queryByText(/didn't sign you in/)).toBeNull();
+    expect(end).toHaveBeenCalledTimes(1);
+
+    end.mockResolvedValue('ended');
+    await click('Try again');
+    expect(screen.getByRole('heading', { name: SIGNED_OUT })).toBeInTheDocument();
+    expect(document.activeElement).toHaveTextContent(SIGNED_OUT);
+    expect(screen.queryByText(MAY_BE_SIGNED_IN)).toBeNull();
+    expect(screen.queryByText(/Other browsers/)).toBeNull();
+    // So that a reload shows the same.
+    expect(router.replace.mock.calls).toEqual([['/login']]);
+  });
+
+  it('says only what is known when the retry finds no session in this browser', async () => {
+    end.mockResolvedValue('no_session');
+    await open();
+
+    await click('Try again');
+
+    expect(screen.getByText(/Other browsers may still be signed in/)).toBeInTheDocument();
+    expect(screen.queryByText(MAY_BE_SIGNED_IN)).toBeNull();
+    expect(router.replace.mock.calls).toEqual([['/login?signOut=unconfirmed']]);
+  });
+
+  it('keeps saying that after a reload', async () => {
+    query = 'signOut=unconfirmed';
+    await open();
+
+    expect(screen.getByText(SIGNED_OUT)).toBeInTheDocument();
+    expect(screen.getByText(/Other browsers may still be signed in/)).toBeInTheDocument();
+    expect(button('Try again')).toBeNull();
+  });
+
+  it('blocks the other ways while it signs out', async () => {
+    end.mockReturnValue(new Promise(() => {}));
+    await open();
+
+    await click('Try again');
+
+    expect(button('Sign In')).toBeDisabled();
+    expect(button('Sign in again')).toBeDisabled();
+    expect(button('Login with Example')).toBeDisabled();
+  });
+
+  it('does not open the app on a session this tab still held', async () => {
+    useAuthStore.setState({ isLoading: false, isAuthenticated: true });
+    end.mockReturnValue(new Promise(() => {}));
+    await open();
+
+    await click('Try again');
+
+    expect(screen.getByText(MAY_BE_SIGNED_IN)).toBeInTheDocument();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('Sign in again continues the session that is still there', async () => {
+    refresh.mockResolvedValue(ok);
+    await open();
+
+    await click('Sign in again');
+
+    expect(window.localStorage.getItem('fg_signed_out')).toBeNull();
+    expect(router.replace).toHaveBeenCalledWith('/projects');
+  });
+
+  it.each(['signOut=failed', 'signOut=unconfirmed'])('means nothing without the flag (%s)', async (search) => {
+    window.localStorage.clear();
+    query = search;
+
+    await open();
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(MAY_BE_SIGNED_IN)).toBeNull();
+    expect(screen.queryByText(/Other browsers/)).toBeNull();
+    expect(button('Sign In')).toBeEnabled();
+  });
+
+  it.each(['signOut=1', 'signOut=toString'])('ignores any other value (%s)', async (search) => {
+    query = search;
+
+    await open();
+
+    expect(screen.getByText(SIGNED_OUT)).toBeInTheDocument();
+    expect(screen.queryByText(MAY_BE_SIGNED_IN)).toBeNull();
+  });
+});
+
+const INVALID = 'Invalid username or password';
+const USE_SSO = "Your account can't use a password here. Use single sign-on.";
+const NOT_NOW = "Can't sign you in right now. Try again.";
+const answer = (status: number, data: unknown) => ({ response: { status, data } });
+
+it.each([
+  ['wrong credentials', answer(401, { error: 'invalid credentials' }), INVALID],
+  ['a 401 without a text', answer(401, ''), INVALID],
+  ['a 401 with another text', answer(401, { error: 'account is deactivated' }), INVALID],
+  ['an account that must use SSO', answer(401, { error: 'please use SSO to log in' }), USE_SSO],
+  ['that text on another status', answer(500, { error: 'please use SSO to log in' }), NOT_NOW],
+  ['a 403', answer(403, { error: 'blocked' }), NOT_NOW],
+  ['a 502', answer(502, { error: 'Backend unavailable' }), NOT_NOW],
+  ['no answer', new Error('Network Error'), NOT_NOW],
+])('a password sign-in that fails with %s says so and keeps what was typed', async (_label, failure, message) => {
   await open();
-  login.mockRejectedValue({ response: { status: 401 } });
+  login.mockRejectedValue(failure);
 
   await signInWithPassword();
 
-  expect(screen.getByText('Invalid username or password')).toBeInTheDocument();
+  expect(screen.getByRole('alert').textContent).toBe(message);
+  expect(screen.getByLabelText('Username')).toHaveValue('ana');
+  expect(passwordField()).toHaveValue('example-password');
   expect(button('Sign In')).toBeEnabled();
   expect(loadPage).not.toHaveBeenCalled();
 });

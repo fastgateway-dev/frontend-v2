@@ -3,6 +3,7 @@ import type { User } from '@/types';
 import {
   authApi,
   clearTokens,
+  endSession,
   exchangeProxyJwt,
   getAccessToken,
   refreshSession,
@@ -10,6 +11,7 @@ import {
   watchSession,
 } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
+import { loginPathAfterSignOut, type SignOutOutcome } from '@/lib/utils/login-path';
 import { clearSignedOut, isSignedOut, markSignedOut } from '@/lib/utils/signed-out-flag';
 import { usePermissionsStore } from './permissions';
 
@@ -30,8 +32,13 @@ interface SignInState {
 interface AuthState extends SignInState {
   /** Starts the session. The caller then leaves with a full page load. */
   login: (username: string, password: string) => Promise<void>;
-  /** Ends the session and leaves for the login page with a full page load. */
+  /**
+   * Signs out and leaves for the login page with a full page load, which also
+   * says whether the server could end the session.
+   */
   logout: () => Promise<void>;
+  /** Repeats a sign-out that failed, from the login page. Never rejects. */
+  retrySignOut: () => Promise<SignOutOutcome>;
   /**
    * Finds out who is signed in, and signs in with the access proxy's JWT when
    * nobody is. Calls at the same time share one run. Never rejects.
@@ -67,12 +74,15 @@ const findSession = async (): Promise<SignInState | null> => {
   // the refresh cookie, if still valid, gets a new one. An existing session of
   // any kind wins over the access proxy's identity.
   if (getAccessToken()) return null;
+  // Every sign-in clears the flag. A session that is still there next to it is
+  // one that a sign-out could not end, so don't take it up again.
+  if (isSignedOut()) return SIGNED_OUT;
   const session = await refreshSession();
   if (session.status === 'ok') return null;
   if (session.status !== 'signed_out') return UNAVAILABLE;
 
-  // The flag is read again at the end: another tab may have signed out.
-  if (isSignedOut() || !(await isProxyJwtEnabled()) || isSignedOut()) return SIGNED_OUT;
+  // The flag is read again: another tab may have signed out meanwhile.
+  if (!(await isProxyJwtEnabled()) || isSignedOut()) return SIGNED_OUT;
 
   const exchange = await exchangeProxyJwt();
   switch (exchange.status) {
@@ -149,17 +159,19 @@ export const useAuthStore = create<AuthState>((set, get) => {
     logout: async () => {
       // First, so that no tab signs in again while the request runs.
       markSignedOut();
-      try {
-        await authApi.logout();
-      } catch {
-        // Ignore errors on logout
-      }
-      clearTokens();
+      const result = await endSession();
       usePermissionsStore.getState().clearCache();
       // Loading, not signed out: the guard must not navigate by itself while
       // the browser is leaving.
       set({ ...SIGNED_OUT, isLoading: true });
-      loadPage('/login');
+      loadPage(loginPathAfterSignOut(result === 'failed' ? 'failed' : 'ended'));
+    },
+
+    retrySignOut: async () => {
+      markSignedOut();
+      const result = await endSession();
+      set(SIGNED_OUT);
+      return result === 'no_session' ? 'unconfirmed' : result;
     },
 
     checkAuth: () => {

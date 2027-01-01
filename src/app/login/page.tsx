@@ -9,7 +9,7 @@ import { Button, Input, Card, CardContent } from '@/components/ui';
 import { CheckingSignIn } from '@/components/features/sign-in-check';
 import { ssoApi } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
-import { pathAfterSignIn } from '@/lib/utils/login-path';
+import { loginPathAfterSignOut, pathAfterSignIn, signOutOutcome, type SignOutOutcome } from '@/lib/utils/login-path';
 import { isSignedOut } from '@/lib/utils/signed-out-flag';
 import type { SSOPublicConfig } from '@/types';
 
@@ -18,27 +18,46 @@ interface LoginForm {
   password: string;
 }
 
+// The backend's text for an account that Force SSO or an OIDC link keeps from
+// using a password.
+const USE_SSO_ERROR = 'please use SSO to log in';
+
+/** Why a password sign-in failed. Blames the password only when the server refused it. */
+const passwordSignInError = (error: unknown): string => {
+  const response = (error as { response?: { status?: number; data?: { error?: unknown } } } | null)?.response;
+  if (response?.status !== 401) return "Can't sign you in right now. Try again.";
+  return response.data?.error === USE_SSO_ERROR
+    ? "Your account can't use a password here. Use single sign-on."
+    : 'Invalid username or password';
+};
+
+const DID_NOT_SIGN_IN = "That didn't sign you in. Use another way below.";
+
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { isAuthenticated, isLoading, unavailable, signInError, login, checkAuth, signInAgain } = useAuthStore();
+  const { isAuthenticated, isLoading, unavailable, signInError, login, checkAuth, signInAgain, retrySignOut } =
+    useAuthStore();
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [ssoConfig, setSSOConfig] = useState<SSOPublicConfig | null>(null);
   // Whether the person had signed out when the page opened. null until the
   // browser's storage has been read, which the server can't do.
   const [signedOut, setSignedOut] = useState<boolean | null>(null);
-  // The automatic sign-in, when the person asks for it with a button.
-  const [request, setRequest] = useState<'none' | 'running' | 'done'>('none');
+  // What the person last asked for with a button above the form.
+  const [asked, setAsked] = useState<'signIn' | 'signOut' | null>(null);
+  const [isAsking, setIsAsking] = useState(false);
+  const [retriedSignOut, setRetriedSignOut] = useState<SignOutOutcome | null>(null);
   const notice = useRef<HTMLDivElement>(null);
 
   const ssoError = searchParams?.get('error');
   const passwordChanged = searchParams?.get('passwordChanged') === '1';
+  const signOut = signedOut ? (retriedSignOut ?? signOutOutcome(searchParams?.get('signOut'))) : null;
   const nextPath = pathAfterSignIn(searchParams?.get('next'));
 
   // After a sign-out or a password change, nothing happens by itself.
   const mayCheck = signedOut === false && !passwordChanged;
-  const mayLeave = mayCheck || request !== 'none';
+  const mayLeave = mayCheck || asked === 'signIn';
 
   const { register, handleSubmit, formState: { errors } } = useForm<LoginForm>();
 
@@ -63,13 +82,26 @@ function LoginContent() {
 
   // Still here after asking, so have screen readers read what the page says now.
   useEffect(() => {
-    if (request === 'done') notice.current?.focus();
-  }, [request]);
+    if (asked && !isAsking) notice.current?.focus();
+  }, [asked, isAsking]);
 
-  const ask = async (signIn: () => Promise<void>) => {
-    setRequest('running');
+  const askToSignIn = async (signIn: () => Promise<void>) => {
+    setAsked('signIn');
+    setIsAsking(true);
     await signIn();
-    setRequest('done');
+    setIsAsking(false);
+  };
+
+  const askToSignOut = async () => {
+    setAsked('signOut');
+    setIsAsking(true);
+    const outcome = await retrySignOut();
+    setRetriedSignOut(outcome);
+    setIsAsking(false);
+    if (outcome !== 'failed') {
+      // So that a reload shows the same.
+      router.replace(loginPathAfterSignOut(outcome));
+    }
   };
 
   const onSubmit = async (data: LoginForm) => {
@@ -80,7 +112,7 @@ function LoginContent() {
       await login(data.username, data.password);
       loadPage(nextPath);
     } catch (err) {
-      setError('Invalid username or password');
+      setError(passwordSignInError(err));
       setIsSubmitting(false);
     }
   };
@@ -94,7 +126,21 @@ function LoginContent() {
   }
 
   const problem = signInError ?? (unavailable ? CANT_CHECK_SIGN_IN : null);
-  const askButton = { type: 'button', className: 'mt-3 w-full', isLoading: request === 'running', disabled: isSubmitting } as const;
+  const warning =
+    problem !== null
+      ? { title: problem, text: null, tryAgain: () => askToSignIn(checkAuth) }
+      : signOut === 'failed'
+        ? {
+            title: 'You may still be signed in',
+            text: 'The server could not end your session.',
+            tryAgain: askToSignOut,
+          }
+        : null;
+  // Without a problem, asking again is the way back in after a sign-out.
+  const offersSignInAgain =
+    problem === null && Boolean(ssoConfig?.proxyJwtEnabled) && (signedOut || passwordChanged || asked !== null);
+  const didNotSignIn = problem === null && asked === 'signIn' && !isAsking;
+  const isBlocked = isAsking || isSubmitting;
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
@@ -120,41 +166,62 @@ function LoginContent() {
               </div>
             )}
 
-            {problem ? (
-              <div className="mb-6">
+            {warning && (
+              <div className="mb-4">
                 <div
                   ref={notice}
                   tabIndex={-1}
                   role="alert"
                   className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm focus:outline-none"
                 >
-                  <h2 className="font-medium break-words">{problem}</h2>
+                  <h2 className="font-medium break-words">{warning.title}</h2>
+                  {warning.text && <p className="mt-1">{warning.text}</p>}
+                  {didNotSignIn && <p className="mt-1">{DID_NOT_SIGN_IN}</p>}
                 </div>
-                <Button {...askButton} onClick={() => ask(checkAuth)}>
+                <Button
+                  type="button"
+                  className="mt-3 w-full"
+                  onClick={warning.tryAgain}
+                  isLoading={isAsking && (problem !== null || asked === 'signOut')}
+                  disabled={isBlocked}
+                >
                   Try again
                 </Button>
               </div>
-            ) : (
-              (signedOut || passwordChanged || request !== 'none') && (
-                <div className="mb-6">
-                  <div ref={notice} tabIndex={-1} className="text-center focus:outline-none">
-                    {signedOut && <h2 className="text-lg font-semibold text-gray-900">{"You're signed out"}</h2>}
-                    {request === 'done' && (
-                      <p className="mt-2 text-sm text-gray-600">{"That didn't sign you in. Use another way below."}</p>
-                    )}
-                  </div>
-                  {ssoConfig?.proxyJwtEnabled && (
-                    <Button {...askButton} onClick={() => ask(signInAgain)}>
-                      Sign in again
-                    </Button>
-                  )}
-                </div>
-              )
+            )}
+
+            {!warning && (signedOut || didNotSignIn) && (
+              <div ref={notice} tabIndex={-1} className="mb-4 text-center focus:outline-none">
+                {signedOut && <h2 className="text-lg font-semibold text-gray-900">{"You're signed out"}</h2>}
+                {signOut === 'unconfirmed' && (
+                  <p className="mt-2 text-sm text-gray-600">
+                    This browser is signed out. Other browsers may still be signed in. To end those sessions, sign in
+                    and sign out again.
+                  </p>
+                )}
+                {didNotSignIn && <p className="mt-2 text-sm text-gray-600">{DID_NOT_SIGN_IN}</p>}
+              </div>
+            )}
+
+            {offersSignInAgain && (
+              <Button
+                type="button"
+                variant={warning ? 'secondary' : 'primary'}
+                className="mb-4 w-full"
+                onClick={() => askToSignIn(signInAgain)}
+                isLoading={isAsking && asked === 'signIn'}
+                disabled={isBlocked}
+              >
+                Sign in again
+              </Button>
             )}
 
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
               {error && (
-                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
+                <div
+                  role="alert"
+                  className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm"
+                >
                   {error}
                 </div>
               )}
@@ -180,7 +247,7 @@ function LoginContent() {
                 type="submit"
                 className="w-full"
                 isLoading={isSubmitting}
-                disabled={request === 'running'}
+                disabled={isAsking}
               >
                 Sign In
               </Button>
@@ -200,6 +267,7 @@ function LoginContent() {
                   type="button"
                   variant="secondary"
                   onClick={handleSSOLogin}
+                  disabled={isAsking}
                   className="w-full"
                 >
                   Login with {ssoConfig.providerName || 'SSO'}
