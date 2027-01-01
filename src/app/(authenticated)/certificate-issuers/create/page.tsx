@@ -17,6 +17,17 @@ import {
 } from '@/components/ui';
 import { certificateIssuersApi } from '@/lib/api/certificate-issuers';
 import { dnsCredentialsApi } from '@/lib/api/dns-credentials';
+import {
+  MLDSA_BROWSER_WARNING,
+  MLDSA_CERT_MANAGER_HELP,
+  MLDSA_ISSUER_WARNING,
+  MLDSA_OPTION_LABEL,
+  isMLDSA,
+  keySizeFieldLabel,
+  keySizeOptions,
+  keySpecOnAlgorithmChange,
+  type KeyAlgorithm,
+} from '@/lib/utils/key-spec';
 import type { DNSProviderCredential, IssuerType } from '@/types';
 
 const ACME_SERVER_PRESETS = [
@@ -36,8 +47,8 @@ export default function CreateCertificateIssuerPage() {
 
   // Self-signed CA fields
   const [commonName, setCommonName] = useState('');
-  const [keyAlgorithm, setKeyAlgorithm] = useState<'RSA' | 'ECDSA'>('RSA');
-  const [keySize, setKeySize] = useState('2048');
+  const [keyAlgorithm, setKeyAlgorithm] = useState<KeyAlgorithm>('RSA');
+  const [keySize, setKeySize] = useState(() => keySpecOnAlgorithmChange('RSA', true));
   const [durationDays, setDurationDays] = useState('3650');
 
   // ACME fields
@@ -65,21 +76,10 @@ export default function CreateCertificateIssuerPage() {
       .finally(() => setIsLoadingDnsCredentials(false));
   }, []);
 
-  const handleKeyAlgorithmChange = (value: 'RSA' | 'ECDSA') => {
+  const handleKeyAlgorithmChange = (value: KeyAlgorithm) => {
     setKeyAlgorithm(value);
-    setKeySize(value === 'RSA' ? '2048' : '256');
+    setKeySize(keySpecOnAlgorithmChange(value, true));
   };
-
-  const keySizeOptions =
-    keyAlgorithm === 'RSA'
-      ? [
-          { value: '2048', label: '2048' },
-          { value: '4096', label: '4096' },
-        ]
-      : [
-          { value: '256', label: '256' },
-          { value: '384', label: '384' },
-        ];
 
   const resolvedServer = serverPreset === 'custom' ? customServerUrl.trim() : serverPreset;
 
@@ -213,21 +213,33 @@ export default function CreateCertificateIssuerPage() {
                     id="key-algorithm"
                     label="Key Algorithm"
                     value={keyAlgorithm}
-                    onChange={(e) => handleKeyAlgorithmChange(e.target.value as 'RSA' | 'ECDSA')}
+                    onChange={(e) => handleKeyAlgorithmChange(e.target.value as KeyAlgorithm)}
                     options={[
                       { value: 'RSA', label: 'RSA' },
                       { value: 'ECDSA', label: 'ECDSA' },
+                      { value: 'MLDSA', label: MLDSA_OPTION_LABEL },
                     ]}
                   />
 
                   <Select
                     id="key-size"
-                    label="Key Size"
+                    label={keySizeFieldLabel(keyAlgorithm)}
                     value={keySize}
                     onChange={(e) => setKeySize(e.target.value)}
-                    options={keySizeOptions}
+                    options={keySizeOptions(keyAlgorithm)}
                   />
                 </div>
+
+                {isMLDSA(keyAlgorithm) && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                    <div className="space-y-1 text-sm text-amber-800">
+                      <p>{MLDSA_BROWSER_WARNING}</p>
+                      <p>{MLDSA_CERT_MANAGER_HELP}</p>
+                      <p>{MLDSA_ISSUER_WARNING}</p>
+                    </div>
+                  </div>
+                )}
 
                 <Input
                   id="duration-days"

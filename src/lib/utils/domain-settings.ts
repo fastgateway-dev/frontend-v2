@@ -1,3 +1,4 @@
+import { gatedControl, type FeatureGate, type GatedControl } from '@/lib/utils/eg110-gates';
 import type { DomainHeadersConfig, TLSSettingsConfig } from '@/types';
 
 /** Retry-After is sent by default, so there is nothing to save unless it is turned off. */
@@ -71,4 +72,36 @@ export function buildTLSSettings(input: {
 /** Envoy Gateway leaves HTTP/3 off while mutual TLS is on. */
 export function http3MTLSConflict(http3Enabled: boolean, mtlsEnabled: boolean): boolean {
   return http3Enabled && mtlsEnabled;
+}
+
+export type MLDSASwitchControl = GatedControl | 'custom-sigalgs';
+
+/** A custom signature algorithm list takes over, unless the flag is already stored. */
+export function mldsaSwitchControl(
+  gate: FeatureGate,
+  stored: boolean,
+  storedSignatureAlgorithms: string[] | undefined
+): MLDSASwitchControl {
+  if (storedSignatureAlgorithms?.length && !stored) return 'custom-sigalgs';
+  return gatedControl(gate, stored);
+}
+
+/** Never true while mutual TLS is off. */
+export function mldsaSwitchPayload(mtlsEnabled: boolean, value: boolean): boolean {
+  return mtlsEnabled && value;
+}
+
+/** ML-DSA signatures need TLS 1.3. */
+export function mldsaTLS12NoteShown(value: boolean, tlsMaxVersion: string): boolean {
+  return value && tlsMaxVersion === 'TLS1.2';
+}
+
+const CERT_SECRET_NAME = /^cert-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/** The managed certificate a domain serves: its FK, else a secret named cert-<uuid>. */
+export function servedManagedCertificateId(
+  managedCertificateId: string | undefined,
+  tlsSecretName: string | undefined
+): string | null {
+  return managedCertificateId || CERT_SECRET_NAME.exec(tlsSecretName ?? '')?.[1] || null;
 }

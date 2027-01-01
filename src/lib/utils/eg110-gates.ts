@@ -7,7 +7,8 @@ export type EG110Feature =
   | 'retryAfterToggle'
   | 'corsOriginRegex'
   | 'udpClientIPRules'
-  | 'wasmVMSharing';
+  | 'wasmVMSharing'
+  | 'mldsaCertificates';
 
 export interface FeatureGate {
   available: boolean;
@@ -27,6 +28,7 @@ const CAPABILITY_FIELD = {
   corsOriginRegex: 'corsOriginRegexAvailable',
   udpClientIPRules: 'udpClientIPRulesAvailable',
   wasmVMSharing: 'wasmVMSharingAvailable',
+  mldsaCertificates: 'mldsaCertificatesAvailable',
 } as const satisfies Record<EG110Feature, keyof ProjectCapabilities>;
 
 /** `caps` is null while loading, or after a failed fetch when `fetchFailed` is true. */

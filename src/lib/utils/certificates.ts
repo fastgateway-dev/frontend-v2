@@ -1,4 +1,5 @@
-import type { ProjectPermissions, ManagedCertStatus, IssuerStatus, CertDistStatus, CreateCertificateInput } from '@/types';
+import { isMLDSA, MLDSA_ACME_HINT } from './key-spec';
+import type { ProjectPermissions, ManagedCertStatus, IssuerStatus, IssuerType, CertDistStatus, CreateCertificateInput } from '@/types';
 
 export function hasCertPerm(perms: ProjectPermissions | null | undefined, perm: string): boolean {
   return !!perms && (perms.isOwner || perms.isProjectAdmin || perms.permissions.includes(perm));
@@ -30,8 +31,14 @@ export function distStatusBadge(s: CertDistStatus): BadgeSpec {
   }
 }
 
-export function validateCreateCertificate(input: CreateCertificateInput): Record<string, string> {
+export function validateCreateCertificate(
+  input: CreateCertificateInput,
+  issuerType?: IssuerType
+): Record<string, string> {
   const errors: Record<string, string> = {};
+  if (isMLDSA(input.keyAlgorithm) && issuerType && issuerType !== 'self_signed_ca') {
+    errors.keyAlgorithm = MLDSA_ACME_HINT;
+  }
   if (!input.name.trim()) errors.name = 'Name is required';
   if (!input.issuerId) errors.issuerId = 'Select an issuer';
   if (input.usage === 'server') {

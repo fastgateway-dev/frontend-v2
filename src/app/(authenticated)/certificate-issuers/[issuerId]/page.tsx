@@ -3,12 +3,18 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowLeft, Lock, Trash2, Plus, X, FolderKanban } from 'lucide-react';
+import { ArrowLeft, AlertTriangle, Lock, Trash2, Plus, X, FolderKanban } from 'lucide-react';
 import { Button, Card, CardContent, CardHeader, Badge, Select, Modal } from '@/components/ui';
 import { certificateIssuersApi } from '@/lib/api/certificate-issuers';
 import { dnsCredentialsApi } from '@/lib/api/dns-credentials';
 import { projectsApi } from '@/lib/api/projects';
 import { issuerStatusBadge } from '@/lib/utils/certificates';
+import {
+  MLDSA_BROWSER_WARNING,
+  MLDSA_ISSUER_WARNING,
+  isMLDSA,
+  keySpecLabel,
+} from '@/lib/utils/key-spec';
 import type {
   CertificateIssuer,
   IssuerStatusResponse,
@@ -172,6 +178,7 @@ export default function CertificateIssuerDetailPage() {
   const status = statusInfo?.status ?? issuer.status;
   const statusMessage = statusInfo?.statusMessage ?? issuer.statusMessage;
   const statusSpec = issuerStatusBadge(status);
+  const keyLabel = keySpecLabel(issuer.config.keyAlgorithm, issuer.config.keySize);
 
   return (
     <div className="p-8">
@@ -228,16 +235,19 @@ export default function CertificateIssuerDetailPage() {
                     <dd className="text-sm text-gray-900">{issuer.config.commonName}</dd>
                   </div>
                 )}
-                {issuer.config.keyAlgorithm && (
+                {keyLabel && (
                   <div>
-                    <dt className="text-sm text-gray-500">Key Algorithm</dt>
-                    <dd className="text-sm text-gray-900">{issuer.config.keyAlgorithm}</dd>
+                    <dt className="text-sm text-gray-500">Key</dt>
+                    <dd className="text-sm text-gray-900">{keyLabel}</dd>
                   </div>
                 )}
-                {issuer.config.keySize && (
-                  <div>
-                    <dt className="text-sm text-gray-500">Key Size</dt>
-                    <dd className="text-sm text-gray-900">{issuer.config.keySize}</dd>
+                {isMLDSA(issuer.config.keyAlgorithm) && (
+                  <div className="md:col-span-2 p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                    <div className="space-y-1 text-sm text-amber-800">
+                      <p>{MLDSA_ISSUER_WARNING}</p>
+                      <p>{MLDSA_BROWSER_WARNING}</p>
+                    </div>
                   </div>
                 )}
                 {issuer.config.durationDays && (

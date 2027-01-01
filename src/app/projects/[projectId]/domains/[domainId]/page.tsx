@@ -716,6 +716,7 @@ export default function DomainDetailPage() {
                                   {mtls?.enabled ? (
                                     <div className="space-y-3">
                                       {renderValue('Validation Mode', mtls.optional ? 'Optional' : 'Required')}
+                                      {mtls.acceptMLDSAClientCertificates && renderValue('ML-DSA client certificates', 'Accepted')}
                                       {mtls.caCerts && mtls.caCerts.length > 0 && (
                                         <div>
                                           <span className="text-sm text-gray-500">CA Certificates:</span>

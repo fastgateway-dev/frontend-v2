@@ -61,3 +61,10 @@ test.each([
 ])('gatedControl(available=%s, hasValue=%s) = %s', (available, hasValue, want) => {
   expect(gatedControl({ available, note: null }, hasValue)).toBe(want);
 });
+
+test('ML-DSA certificates follow their own capability', () => {
+  expect(featureGate(caps({ mldsaCertificatesAvailable: true, envoyGatewayVersionKnown: true }), 'mldsaCertificates'))
+    .toEqual(OPEN_GATE);
+  expect(featureGate(caps({ mldsaCertificatesAvailable: false, envoyGatewayVersionKnown: true }), 'mldsaCertificates').note)
+    .toBe(EG110_NOTE_NEEDS);
+});

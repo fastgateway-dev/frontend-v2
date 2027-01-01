@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Plus, AlertTriangle, Info, X, Shield, Trash2, Upload, Sparkles, MessageSquare, Globe } from 'lucide-react';
 import { Button, Card, CardContent, Badge, Tabs, TabsList, TabsTrigger, TabsContent, Accordion, AccordionItem, AccordionTrigger, AccordionContent, Input, InfoTooltip, Select, Checkbox } from '@/components/ui';
-import { domainsApi, domainTemplatesApi } from '@/lib/api';
+import { certificatesApi, domainsApi, domainTemplatesApi } from '@/lib/api';
 import { aiApi } from '@/lib/api/ai';
 import { dnsRecordsApi } from '@/lib/api/dns-records';
 import { dnsZonesApi } from '@/lib/api/dns-zones';
@@ -17,12 +17,24 @@ import {
   buildTLSSettings,
   effectiveMtlsOptional,
   http3MTLSConflict,
+  mldsaSwitchControl,
+  mldsaSwitchPayload,
+  mldsaTLS12NoteShown,
   mtlsOptionalLocked,
   parseCurveList,
+  servedManagedCertificateId,
   unknownCurveHint,
 } from '@/lib/utils/domain-settings';
 import { featureGate, gatedControl } from '@/lib/utils/eg110-gates';
 import { useProjectCapabilities } from '@/hooks/useProjectCapabilities';
+import {
+  HTTP3_MLDSA_REFUSAL,
+  isMLDSA,
+  MLDSA_SWITCH_CUSTOM_SIGALGS,
+  MLDSA_SWITCH_HELP,
+  MLDSA_SWITCH_LABEL,
+  MLDSA_SWITCH_TLS12_NOTE,
+} from '@/lib/utils/key-spec';
 import { EG110GateNote } from '@/components/features/eg110-gate-note';
 import { DNSRecordFields } from '@/components/features/dns-record-fields';
 import { TlsSecretCombobox } from '@/components/features/tls-secret-combobox';
@@ -34,7 +46,7 @@ import ResponseOverrideForm from '@/components/ResponseOverrideForm';
 import LuaExtensionForm from '@/components/LuaExtensionForm';
 import WasmExtensionForm from '@/components/WasmExtensionForm';
 import ExtProcExtensionForm from '@/components/ExtProcExtensionForm';
-import type { Domain, DomainTemplate, DomainSettings, TLSProfile, TLSSecretInfo, MTLSCACert, MTLSSANEntry, AIReviewResult, AIChatContext, CompressionType, LoadBalancerType, ConsistentHashType, RetryConfig, RetryOn, PerRetryPolicy, BackOffPolicy, CircuitBreakerConfig, RequestBufferConfig, ResponseOverrideRule, BTPTimeoutConfig, BackendTrafficPolicyConfig, EnvoyExtensionPolicyConfig, LuaExtensionConfig, WasmExtensionConfig, ExtProcExtensionConfig, DomainDNSRecord, DNSRecordType, DNSRecordInput, DNSHostedZone, DNSProviderCredential } from '@/types';
+import type { Domain, DomainTemplate, DomainSettings, TLSProfile, TLSSecretInfo, ManagedCertificate, MTLSCACert, MTLSSANEntry, AIReviewResult, AIChatContext, CompressionType, LoadBalancerType, ConsistentHashType, RetryConfig, RetryOn, PerRetryPolicy, BackOffPolicy, CircuitBreakerConfig, RequestBufferConfig, ResponseOverrideRule, BTPTimeoutConfig, BackendTrafficPolicyConfig, EnvoyExtensionPolicyConfig, LuaExtensionConfig, WasmExtensionConfig, ExtProcExtensionConfig, DomainDNSRecord, DNSRecordType, DNSRecordInput, DNSHostedZone, DNSProviderCredential } from '@/types';
 
 // TLS Profile presets
 const TLS_PROFILES: Record<TLSProfile, { label: string; description: string; minVersion: string; maxVersion: string; ciphers: string[] }> = {
@@ -85,6 +97,16 @@ function HTTP3MTLSWarning({ className = '' }: { className?: string }) {
       <div className="flex items-start gap-2">
         <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0 mt-0.5" />
         <p className="text-xs text-amber-700">{HTTP3_MTLS_WARNING}</p>
+      </div>
+    </div>
+  );
+}
+function HTTP3MLDSAWarning({ className = '' }: { className?: string }) {
+  return (
+    <div className={`p-3 bg-amber-50 border border-amber-200 rounded-lg ${className}`}>
+      <div className="flex items-start gap-2">
+        <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0 mt-0.5" />
+        <p className="text-xs text-amber-700">{HTTP3_MLDSA_REFUSAL}</p>
       </div>
     </div>
   );
@@ -163,6 +185,12 @@ export default function DomainSettingsPage() {
 
   // HTTP/3 state
   const [http3Enabled, setHttp3Enabled] = useState(false);
+  // What the server has saved, which is what it checks a certificate change against.
+  const [storedHttp3, setStoredHttp3] = useState(false);
+
+  // Managed certificates by id, for the HTTP/3 warning. Null when the fetch failed.
+  const [managedCerts, setManagedCerts] = useState<Record<string, ManagedCertificate | null>>({});
+  const requestedCertIds = useRef(new Set<string>());
 
   // TLS state
   const [tlsProfile, setTlsProfile] = useState<TLSProfile>('custom');
@@ -175,6 +203,9 @@ export default function DomainSettingsPage() {
   // mTLS state
   const [mtlsEnabled, setMtlsEnabled] = useState(false);
   const [mtlsOptional, setMtlsOptional] = useState(true);
+  const [mldsaClientCerts, setMldsaClientCerts] = useState(false);
+  // The saved value, which a save that stays on the page can change.
+  const [storedMldsaClientCerts, setStoredMldsaClientCerts] = useState(false);
   const [mtlsCACerts, setMtlsCACerts] = useState<MTLSCACert[]>([]);
   const [mtlsSanWhitelist, setMtlsSanWhitelist] = useState<MTLSSANEntry[]>([]);
   const [mtlsHashWhitelist, setMtlsHashWhitelist] = useState<string[]>([]);
@@ -264,6 +295,20 @@ export default function DomainSettingsPage() {
   useEffect(() => {
     loadData();
   }, [projectId, domainId]);
+
+  const servedCertId = servedManagedCertificateId(domain?.managedCertificateId, domain?.tlsSecretName);
+  const typedCertId = servedManagedCertificateId(undefined, certSecretName);
+
+  useEffect(() => {
+    for (const id of [servedCertId, typedCertId]) {
+      if (!id || requestedCertIds.current.has(id)) continue;
+      requestedCertIds.current.add(id);
+      certificatesApi
+        .get(projectId, id)
+        .catch(() => null)
+        .then((cert) => setManagedCerts((prev) => ({ ...prev, [id]: cert })));
+    }
+  }, [projectId, servedCertId, typedCertId]);
 
   // Save Settings is far below the notice, so bring the notice to the user.
   useEffect(() => {
@@ -536,6 +581,7 @@ export default function DomainSettingsPage() {
 
     // HTTP/3
     setHttp3Enabled(settingsData?.settings?.http3?.enabled ?? false);
+    setStoredHttp3(settingsData?.settings?.http3?.enabled ?? false);
 
     // TLS
     const tls = settingsData?.settings?.tls;
@@ -561,12 +607,16 @@ export default function DomainSettingsPage() {
     if (mtls) {
       setMtlsEnabled(mtls.enabled ?? false);
       setMtlsOptional(mtls.optional ?? true);
+      setMldsaClientCerts(mtls.acceptMLDSAClientCertificates ?? false);
+      setStoredMldsaClientCerts(mtls.acceptMLDSAClientCertificates ?? false);
       setMtlsCACerts(mtls.caCerts ?? []);
       setMtlsSanWhitelist(mtls.sanWhitelist ?? []);
       setMtlsHashWhitelist(mtls.hashWhitelist ?? []);
     } else {
       setMtlsEnabled(false);
       setMtlsOptional(true);
+      setMldsaClientCerts(false);
+      setStoredMldsaClientCerts(false);
       setMtlsCACerts([]);
       setMtlsSanWhitelist([]);
       setMtlsHashWhitelist([]);
@@ -863,6 +913,7 @@ export default function DomainSettingsPage() {
         caCerts: mtlsCACerts.length > 0 ? mtlsCACerts : undefined,
         sanWhitelist: mtlsSanWhitelist.length > 0 ? mtlsSanWhitelist : undefined,
         hashWhitelist: mtlsHashWhitelist.length > 0 ? mtlsHashWhitelist : undefined,
+        acceptMLDSAClientCertificates: mldsaSwitchPayload(mtlsEnabled, mldsaClientCerts) || undefined,
       };
     }
 
@@ -988,6 +1039,10 @@ export default function DomainSettingsPage() {
     try {
       const input = buildSettingsInput();
       const response = await domainsApi.updateSettings(projectId, domainId, input);
+      setStoredHttp3(http3Enabled);
+      const sentMldsa = mldsaSwitchPayload(mtlsEnabled, mldsaClientCerts);
+      setStoredMldsaClientCerts(sentMldsa);
+      setMldsaClientCerts(sentMldsa);
       if (response?.warnings?.length) {
         setSaveWarnings(response.warnings);
         // The page stays open, so the manifests must catch up with the save.
@@ -1088,6 +1143,15 @@ export default function DomainSettingsPage() {
   const mtlsOptionalShown = effectiveMtlsOptional(mtlsOptional, mtlsSanWhitelist, mtlsHashWhitelist);
   const curveHint = unknownCurveHint(parseCurveList(tlsCurves));
   const showHttp3MTLSWarning = http3MTLSConflict(http3Enabled, mtlsEnabled);
+  const servedCertIsMLDSA = isMLDSA(servedCertId ? managedCerts[servedCertId]?.keyAlgorithm : undefined);
+  const typedCertIsMLDSA = isMLDSA(typedCertId ? managedCerts[typedCertId]?.keyAlgorithm : undefined);
+  const mldsaGate = featureGate(capabilities, 'mldsaCertificates', fetchFailed);
+  const mldsaControl = mldsaSwitchControl(
+    mldsaGate,
+    storedMldsaClientCerts,
+    storedSignatureAlgorithms
+  );
+  const mldsaSwitchEnabled = mldsaControl === 'editable' || (mldsaControl === 'clear-only' && mldsaClientCerts);
 
   // DNS hosted-zone picker: zones registered that cover this domain's
   // hostname, and the provider behind whichever zone is currently selected.
@@ -1230,6 +1294,7 @@ export default function DomainSettingsPage() {
                       {secretWarning && (
                         <p className="mt-1 text-sm text-amber-600">{secretWarning}</p>
                       )}
+                      {storedHttp3 && typedCertIsMLDSA && <HTTP3MLDSAWarning className="mt-2" />}
                     </div>
 
                     {certError && (
@@ -1607,6 +1672,7 @@ export default function DomainSettingsPage() {
                                 </div>
                               )}
                               {showHttp3MTLSWarning && <HTTP3MTLSWarning className="ml-7 mt-3" />}
+                              {http3Enabled && servedCertIsMLDSA && <HTTP3MLDSAWarning className="ml-7 mt-3" />}
                             </div>
                           </AccordionContent>
                         </AccordionItem>
@@ -1701,7 +1767,7 @@ export default function DomainSettingsPage() {
                                   <p className="text-xs text-gray-500">Require client certificates for authentication</p>
                                 </div>
                                 <label className="relative inline-flex items-center cursor-pointer">
-                                  <input type="checkbox" className="sr-only peer" checked={mtlsEnabled} onChange={(e) => setMtlsEnabled(e.target.checked)} />
+                                  <input type="checkbox" aria-label="Enable mTLS" className="sr-only peer" checked={mtlsEnabled} onChange={(e) => setMtlsEnabled(e.target.checked)} />
                                   <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600"></div>
                                 </label>
                               </div>
@@ -1710,6 +1776,27 @@ export default function DomainSettingsPage() {
         
                               {mtlsEnabled && (
                                 <div className="space-y-4 border-t pt-4">
+                                  {/* ML-DSA client certificates */}
+                                  <div data-testid="mldsa-switch">
+                                    <div className="flex items-center justify-between gap-4">
+                                      <div>
+                                        <label htmlFor="mldsaClientCerts" className="font-medium text-sm">{MLDSA_SWITCH_LABEL}</label>
+                                        <p className="text-xs text-gray-500">{MLDSA_SWITCH_HELP}</p>
+                                      </div>
+                                      <label className={`relative inline-flex items-center flex-shrink-0 ${mldsaSwitchEnabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}>
+                                        <input type="checkbox" id="mldsaClientCerts" className="sr-only peer" checked={mldsaClientCerts} disabled={!mldsaSwitchEnabled} onChange={(e) => setMldsaClientCerts(e.target.checked)} />
+                                        <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600"></div>
+                                      </label>
+                                    </div>
+                                    <EG110GateNote gate={mldsaGate} />
+                                    {mldsaControl === 'custom-sigalgs' && (
+                                      <p className="text-xs text-gray-500">{MLDSA_SWITCH_CUSTOM_SIGALGS}</p>
+                                    )}
+                                    {mldsaTLS12NoteShown(mldsaClientCerts, tlsMaxVersion) && (
+                                      <p className="text-xs text-amber-600 mt-1">{MLDSA_SWITCH_TLS12_NOTE}</p>
+                                    )}
+                                  </div>
+
                                   {/* Certificate Validation Mode */}
                                   <div>
                                     <label className="block text-sm font-medium mb-2">Certificate Validation Mode</label>

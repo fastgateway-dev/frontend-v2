@@ -9,13 +9,23 @@ import {
   Accordion, AccordionItem, AccordionTrigger, AccordionContent,
 } from '@/components/ui';
 import { certificatesApi, projectsApi } from '@/lib/api';
+import { EG110GateNote } from '@/components/features/eg110-gate-note';
+import { useProjectCapabilities } from '@/hooks/useProjectCapabilities';
 import { validateCreateCertificate } from '@/lib/utils/certificates';
+import { featureGate } from '@/lib/utils/eg110-gates';
+import {
+  defaultKeySize, isMLDSA, keySizeFieldLabel, keySizeOptions, keySpecOnAlgorithmChange,
+  MLDSA_BROWSER_WARNING, MLDSA_CERT_MANAGER_HELP, MLDSA_OPTION_LABEL, type KeyAlgorithm,
+} from '@/lib/utils/key-spec';
 import type { Project, CertificateIssuer, CreateCertificateInput, ManagedCertUsage, ManagedCertKeyMode } from '@/types';
 
 export default function CreateCertificatePage() {
   const params = useParams();
   const router = useRouter();
   const projectId = params.projectId as string;
+
+  const { capabilities, fetchFailed } = useProjectCapabilities(projectId);
+  const mldsaGate = featureGate(capabilities, 'mldsaCertificates', fetchFailed);
 
   const [project, setProject] = useState<Project | null>(null);
   const [issuers, setIssuers] = useState<CertificateIssuer[]>([]);
@@ -31,10 +41,12 @@ export default function CreateCertificatePage() {
   const [subject, setSubject] = useState('');
   const [uriSans, setUriSans] = useState<string[]>([]);
   const [csr, setCsr] = useState('');
-  const [keyAlgorithm, setKeyAlgorithm] = useState('');
+  const [keyAlgorithm, setKeyAlgorithm] = useState<KeyAlgorithm | ''>('');
   const [keySize, setKeySize] = useState('');
   const [durationDays, setDurationDays] = useState('');
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+  // Bumped to reopen the Advanced section when it holds an error.
+  const [advancedReveal, setAdvancedReveal] = useState(0);
 
   // Submit state
   const [isCreating, setIsCreating] = useState(false);
@@ -77,8 +89,8 @@ export default function CreateCertificatePage() {
     };
     if (usage === 'server') {
       input.dnsNames = dnsNames;
-      if (keyAlgorithm.trim()) input.keyAlgorithm = keyAlgorithm.trim();
-      if (keySize.trim()) input.keySize = Number(keySize);
+      if (keyAlgorithm) input.keyAlgorithm = keyAlgorithm;
+      if (keySize) input.keySize = Number(keySize);
       if (durationDays.trim()) input.durationDays = Number(durationDays);
     } else {
       input.keyMode = keyMode;
@@ -87,8 +99,8 @@ export default function CreateCertificatePage() {
       } else {
         input.subject = subject.trim();
         if (uriSans.length > 0) input.uriSans = uriSans;
-        if (keyAlgorithm.trim()) input.keyAlgorithm = keyAlgorithm.trim();
-        if (keySize.trim()) input.keySize = Number(keySize);
+        if (keyAlgorithm) input.keyAlgorithm = keyAlgorithm;
+        if (keySize) input.keySize = Number(keySize);
         if (durationDays.trim()) input.durationDays = Number(durationDays);
       }
     }
@@ -99,16 +111,17 @@ export default function CreateCertificatePage() {
     setCreateError(null);
 
     const input = buildInput();
-    const errors = validateCreateCertificate(input);
+    const selectedIssuer = issuers.find((issuer) => issuer.id === issuerId);
+    const errors = validateCreateCertificate(input, selectedIssuer?.type);
 
     if (usage === 'client') {
-      const selectedIssuer = issuers.find((issuer) => issuer.id === issuerId);
       if (!selectedIssuer || selectedIssuer.type !== 'self_signed_ca') {
         errors.issuerId = errors.issuerId || 'Select a private-CA issuer for client certificates';
       }
     }
 
     setFormErrors(errors);
+    if (errors.keyAlgorithm) setAdvancedReveal((n) => n + 1);
     if (Object.keys(errors).length > 0) return;
 
     setIsCreating(true);
@@ -211,7 +224,7 @@ export default function CreateCertificatePage() {
               value={issuerId}
               onChange={(e) => {
                 setIssuerId(e.target.value);
-                setFormErrors((prev) => ({ ...prev, issuerId: '' }));
+                setFormErrors((prev) => ({ ...prev, issuerId: '', keyAlgorithm: '' }));
               }}
               options={[
                 { value: '', label: 'Select an issuer...' },
@@ -328,30 +341,58 @@ export default function CreateCertificatePage() {
             )}
 
             {!(usage === 'client' && keyMode === 'csr') && (
-              <Accordion type="single">
+              <Accordion
+                key={advancedReveal}
+                type="single"
+                defaultValue={advancedReveal ? 'advanced' : undefined}
+              >
                 <AccordionItem value="advanced">
                   <AccordionTrigger value="advanced">Advanced</AccordionTrigger>
                   <AccordionContent value="advanced">
                     <div className="space-y-4">
+                      <div className="space-y-1">
+                        <Select
+                          id="keyAlgorithm"
+                          label="Key Algorithm"
+                          value={keyAlgorithm}
+                          onChange={(e) => {
+                            const next = e.target.value as KeyAlgorithm | '';
+                            setKeyAlgorithm(next);
+                            setKeySize(keySpecOnAlgorithmChange(next, false));
+                            setFormErrors((prev) => ({ ...prev, keyAlgorithm: '' }));
+                          }}
+                          options={[
+                            { value: '', label: 'Default (RSA)' },
+                            { value: 'RSA', label: 'RSA' },
+                            { value: 'ECDSA', label: 'ECDSA' },
+                            { value: 'MLDSA', label: MLDSA_OPTION_LABEL, disabled: !mldsaGate.available },
+                          ]}
+                          error={formErrors.keyAlgorithm}
+                        />
+                        <EG110GateNote
+                          gate={{ ...mldsaGate, note: mldsaGate.note && `ML-DSA: ${mldsaGate.note}` }}
+                        />
+                      </div>
                       <Select
-                        id="keyAlgorithm"
-                        label="Key Algorithm"
-                        value={keyAlgorithm}
-                        onChange={(e) => setKeyAlgorithm(e.target.value)}
-                        options={[
-                          { value: '', label: 'Default (RSA)' },
-                          { value: 'RSA', label: 'RSA' },
-                          { value: 'ECDSA', label: 'ECDSA' },
-                        ]}
-                      />
-                      <Input
                         id="keySize"
-                        label="Key Size"
-                        type="number"
-                        placeholder="Default: 2048"
+                        label={keySizeFieldLabel(keyAlgorithm)}
                         value={keySize}
                         onChange={(e) => setKeySize(e.target.value)}
+                        options={
+                          keyAlgorithm
+                            ? keySizeOptions(keyAlgorithm)
+                            : [{ value: '', label: `Default (${defaultKeySize('RSA', false)})` }]
+                        }
                       />
+                      {isMLDSA(keyAlgorithm) && (
+                        <div className="p-4 bg-amber-50 border border-amber-200 rounded-lg flex items-start gap-3">
+                          <AlertTriangle className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
+                          <div className="space-y-1 text-sm text-amber-700">
+                            <p>{MLDSA_BROWSER_WARNING}</p>
+                            <p>{MLDSA_CERT_MANAGER_HELP}</p>
+                          </div>
+                        </div>
+                      )}
                       <Input
                         id="durationDays"
                         label="Duration (days)"

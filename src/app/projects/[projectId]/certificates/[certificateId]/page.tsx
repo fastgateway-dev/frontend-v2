@@ -8,6 +8,7 @@ import { Button, Card, CardHeader, CardContent, Badge } from '@/components/ui';
 import { certificatesApi, permissionsApi } from '@/lib/api';
 import { hasCertPerm, certStatusBadge, distStatusBadge } from '@/lib/utils/certificates';
 import { cn } from '@/lib/utils/cn';
+import { isMLDSA, keySpecLabel, MLDSA_BROWSER_WARNING, MLDSA_EXPORT_NOTE } from '@/lib/utils/key-spec';
 import type { ManagedCertificate, CertificateDistribution, ProjectPermissions, CertificateIssuer } from '@/types';
 
 const POLL_INTERVAL_MS = 4000;
@@ -232,6 +233,7 @@ export default function CertificateDetailPage() {
   const canResync = hasCertPerm(permissions, 'certificate.edit');
   const canDelete = hasCertPerm(permissions, 'certificate.delete');
   const canExport = hasCertPerm(permissions, 'certificate.edit');
+  const keyLabel = keySpecLabel(cert.keyAlgorithm, cert.keySize);
   const showExportSection = cert.usage === 'client' && cert.status === 'ready';
 
   return (
@@ -326,6 +328,17 @@ export default function CertificateDetailPage() {
                 </span>
               </div>
             </div>
+            {keyLabel && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Key</label>
+                <div className="p-3 bg-gray-50 rounded-lg border border-gray-200">
+                  <span className="text-gray-900">{keyLabel}</span>
+                </div>
+                {isMLDSA(cert.keyAlgorithm) && (
+                  <p className="mt-2 text-sm text-amber-700">{MLDSA_BROWSER_WARNING}</p>
+                )}
+              </div>
+            )}
             <div className="col-span-2">
               <label className="block text-sm font-medium text-gray-700 mb-1">Hostnames</label>
               <div className="p-3 bg-gray-50 rounded-lg border border-gray-200">
@@ -429,6 +442,9 @@ export default function CertificateDetailPage() {
                 <AlertCircle className="h-5 w-5 flex-shrink-0 mt-0.5" />
                 <div>{exportError}</div>
               </div>
+            )}
+            {isMLDSA(cert.keyAlgorithm) && cert.keyMode !== 'csr' && (
+              <p className="mb-4 text-sm text-gray-600">{MLDSA_EXPORT_NOTE}</p>
             )}
             {cert.keyMode === 'csr' ? (
               <p className="text-gray-500 flex items-center gap-2">
