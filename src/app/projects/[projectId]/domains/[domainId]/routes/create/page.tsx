@@ -355,6 +355,7 @@ export default function CreateRoutePage() {
   const hcHostnameControl = gatedControl(hcGate, hcGrpcHostname !== '');
   const hcConnectionReuseControl = gatedControl(hcGate, hcDisableConnectionReuse);
   const corsRegexGate = featureGate(capabilities, 'corsOriginRegex', capabilitiesError);
+  const wafVMSharingGate = featureGate(capabilities, 'wasmVMSharing', capabilitiesError);
   const corsRegexControl = gatedControl(corsRegexGate, corsRegexText.trim() !== '');
   const corsRegexError = validateOriginRegexes(parseLines(corsRegexText));
   const hcHostnameError = validateHealthCheckHostname(hcGrpcHostname.trim());
@@ -5784,6 +5785,7 @@ export default function CreateRoutePage() {
                           value={wafPolicy}
                           onChange={setWafPolicy}
                           disabled={isSubmitting}
+                          vmSharingGate={wafVMSharingGate}
                         />
                       </div>
                     </AccordionContent>

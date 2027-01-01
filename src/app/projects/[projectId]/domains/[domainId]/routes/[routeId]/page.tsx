@@ -2577,6 +2577,13 @@ export default function RouteDetailPage() {
 
                           <dt className="text-gray-500">Anomaly Threshold</dt>
                           <dd className="font-medium">{route.wafPolicy.config.anomalyThreshold ?? 5}</dd>
+
+                          <dt className="text-gray-500">WAF VM</dt>
+                          <dd className="font-medium">
+                            {route.wafPolicy.config.vmSharingScope === 'Namespace'
+                              ? 'Shared within the namespace'
+                              : 'Own VM'}
+                          </dd>
                         </dl>
 
                         {route.wafPolicy.config.disabledRuleIDs && route.wafPolicy.config.disabledRuleIDs.length > 0 && (
