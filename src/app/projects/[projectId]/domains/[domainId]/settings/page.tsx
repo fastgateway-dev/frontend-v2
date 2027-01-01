@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Plus, AlertTriangle, Info, X, Shield, Trash2, Upload, Sparkles, MessageSquare, Globe } from 'lucide-react';
@@ -103,6 +103,7 @@ export default function DomainSettingsPage() {
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [saveWarnings, setSaveWarnings] = useState<string[]>([]);
+  const saveWarningsRef = useRef<HTMLDivElement>(null);
   const [domainSettings, setDomainSettings] = useState<DomainSettings | null>(null);
 
   // TLS Certificate (domain-level Gateway listener secret) state.
@@ -262,6 +263,13 @@ export default function DomainSettingsPage() {
   useEffect(() => {
     loadData();
   }, [projectId, domainId]);
+
+  // Save Settings is far below the notice, so bring the notice to the user.
+  useEffect(() => {
+    if (saveWarnings.length > 0) {
+      saveWarningsRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    }
+  }, [saveWarnings]);
 
   // A certificate applies when a bound listener terminates TLS. Uses the
   // domain's template listeners; if the template could not be loaded, fall
@@ -1122,7 +1130,7 @@ export default function DomainSettingsPage() {
             {/* Settings Tab */}
             <TabsContent value="settings">
               {saveWarnings.length > 0 && (
-                <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-md text-amber-800 text-sm">
+                <div ref={saveWarningsRef} role="status" className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-md text-amber-800 text-sm">
                   <p className="font-medium">Settings saved. Check these warnings:</p>
                   <ul className="list-disc pl-5 mt-1">
                     {saveWarnings.map((warning, index) => (
