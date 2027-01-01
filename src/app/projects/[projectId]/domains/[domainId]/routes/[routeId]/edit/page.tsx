@@ -25,6 +25,7 @@ import { useForm } from 'react-hook-form';
 import { featureGate, gatedControl } from '@/lib/utils/eg110-gates';
 import { EG110GateNote } from '@/components/features/eg110-gate-note';
 import { buildHealthCheck, validateHealthCheckHostname } from '@/lib/utils/route-health-check';
+import { buildCORS as buildCORSConfig, parseLines, validateOriginRegexes } from '@/lib/utils/route-cors';
 import { YamlDiffViewer } from '@/components/features/yaml-diff-viewer';
 import { AIReviewCard } from '@/components/features/ai-review-card';
 import { LabelsEditor } from '@/components/ui/labels-editor';
@@ -167,6 +168,7 @@ export default function EditRoutePage() {
   // CORS state
   const [corsEnabled, setCorsEnabled] = useState(false);
   const [corsAllowOrigins, setCorsAllowOrigins] = useState<string[]>([]);
+  const [corsRegexText, setCorsRegexText] = useState(''); // raw textarea text, one regex per line
   const [corsAllowMethods, setCorsAllowMethods] = useState<string[]>([]);
   const [corsAllowHeaders, setCorsAllowHeaders] = useState<string[]>([]);
   const [corsExposeHeaders, setCorsExposeHeaders] = useState<string[]>([]);
@@ -308,6 +310,9 @@ export default function EditRoutePage() {
   const hcProtocolControl = gatedControl(hcGate, hcHttpProtocol !== '');
   const hcHostnameControl = gatedControl(hcGate, hcGrpcHostname !== '');
   const hcConnectionReuseControl = gatedControl(hcGate, hcDisableConnectionReuse);
+  const corsRegexGate = featureGate(capabilities, 'corsOriginRegex', capabilitiesError);
+  const corsRegexControl = gatedControl(corsRegexGate, corsRegexText.trim() !== '');
+  const corsRegexError = validateOriginRegexes(parseLines(corsRegexText));
   const hcHostnameError = validateHealthCheckHostname(hcGrpcHostname.trim());
 
   // Request Buffer state
@@ -657,6 +662,7 @@ export default function EditRoutePage() {
       if (cors) {
         setCorsEnabled(true);
         if (cors.allowOrigins) setCorsAllowOrigins(cors.allowOrigins);
+        if (cors.allowOriginRegexes) setCorsRegexText(cors.allowOriginRegexes.join('\n'));
         if (cors.allowMethods) setCorsAllowMethods(cors.allowMethods);
         if (cors.allowHeaders) setCorsAllowHeaders(cors.allowHeaders);
         if (cors.exposeHeaders) setCorsExposeHeaders(cors.exposeHeaders);
@@ -1145,17 +1151,17 @@ export default function EditRoutePage() {
   };
 
   // Build CORS object
-  const buildCORS = () => {
-    if (!corsEnabled) return undefined;
-    const cors: any = {};
-    if (corsAllowOrigins.length > 0) cors.allowOrigins = corsAllowOrigins;
-    if (corsAllowMethods.length > 0) cors.allowMethods = corsAllowMethods;
-    if (corsAllowHeaders.length > 0) cors.allowHeaders = corsAllowHeaders;
-    if (corsExposeHeaders.length > 0) cors.exposeHeaders = corsExposeHeaders;
-    if (corsMaxAge) cors.maxAge = parseInt(corsMaxAge, 10);
-    if (corsAllowCredentials) cors.allowCredentials = true;
-    return Object.keys(cors).length > 0 ? cors : undefined;
-  };
+  const buildCORS = () =>
+    buildCORSConfig({
+      enabled: corsEnabled,
+      allowOrigins: corsAllowOrigins,
+      allowOriginRegexes: parseLines(corsRegexText),
+      allowMethods: corsAllowMethods,
+      allowHeaders: corsAllowHeaders,
+      exposeHeaders: corsExposeHeaders,
+      maxAge: corsMaxAge,
+      allowCredentials: corsAllowCredentials,
+    });
 
   // Build compression array
   const buildCompression = () => {
@@ -4824,6 +4830,29 @@ export default function EditRoutePage() {
                             <div>
                               <label className="block text-sm font-medium text-gray-700 mb-1">Allowed Origins</label>
                               <input type="text" className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm" placeholder="e.g., https://example.com, http://*.foo.com" value={corsAllowOrigins.join(', ')} onChange={(e) => setCorsAllowOrigins(parseArrayInput(e.target.value))} />
+                            </div>
+
+                            <div>
+                              <label htmlFor="corsOriginRegexes" className="block text-sm font-medium text-gray-700 mb-1">
+                                Allowed origin regexes
+                              </label>
+                              <textarea
+                                id="corsOriginRegexes"
+                                rows={3}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm font-mono disabled:bg-gray-100 read-only:bg-gray-100"
+                                placeholder={'One RE2 regex per line, e.g. ^https://.*\\.example\\.com$'}
+                                value={corsRegexText}
+                                onChange={(e) => setCorsRegexText(e.target.value)}
+                                disabled={corsRegexControl === 'disabled'}
+                                readOnly={corsRegexControl === 'clear-only'}
+                              />
+                              {corsRegexControl === 'clear-only' && (
+                                <Button type="button" variant="secondary" size="sm" className="mt-1" onClick={() => setCorsRegexText('')}>
+                                  Clear
+                                </Button>
+                              )}
+                              <EG110GateNote gate={corsRegexGate} />
+                              {corsRegexError && <p className="text-xs text-red-600">{corsRegexError}</p>}
                             </div>
 
                             <div>

@@ -1029,6 +1029,7 @@ export interface SecurityPolicyConfig {
 
 export interface CORSConfig {
   allowOrigins?: string[];
+  allowOriginRegexes?: string[];
   allowMethods?: string[];
   allowHeaders?: string[];
   exposeHeaders?: string[];

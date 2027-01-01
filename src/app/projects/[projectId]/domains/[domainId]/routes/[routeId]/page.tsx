@@ -2152,6 +2152,16 @@ export default function RouteDetailPage() {
                             </div>
                           </div>
                         )}
+                        {route.securityPolicy!.config.cors!.allowOriginRegexes && route.securityPolicy!.config.cors!.allowOriginRegexes.length > 0 && (
+                          <div>
+                            <h3 className="text-sm font-medium text-gray-700 mb-2">Allowed Origin Regexes</h3>
+                            <div className="flex flex-wrap gap-1">
+                              {route.securityPolicy!.config.cors!.allowOriginRegexes.map((regex, idx) => (
+                                <code key={idx} className="px-2 py-1 bg-primary-50 rounded text-primary-700 text-sm font-mono">{regex}</code>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                         {route.securityPolicy!.config.cors!.allowMethods && route.securityPolicy!.config.cors!.allowMethods.length > 0 && (
                           <div>
                             <h3 className="text-sm font-medium text-gray-700 mb-2">Allowed Methods</h3>
