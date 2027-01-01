@@ -246,7 +246,7 @@ describe('when the stored policy is not what the page shows', () => {
     ['an email was replaced', { allowedEmails: ['ana@example.com', 'cy@example.com'] }],
     ['Auto-register was turned off', { autoRegister: false }],
     ['Force SSO was turned on', { forceSSO: true }],
-  ])('saves and asks nothing, says so and keeps the edits: %s', async (_, change) => {
+  ])('saves nothing, says so and keeps the edits: %s', async (_, change) => {
     const { user, onSaved } = setup(stored, { jwt: true });
     getPolicy.mockResolvedValue({ ...stored, ...change });
     await user.click(screen.getByLabelText('Force SSO'));
@@ -255,10 +255,43 @@ describe('when the stored policy is not what the page shows', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/Nothing was saved.*changed since you opened this page.*Reload/);
     expect(updatePolicy).not.toHaveBeenCalled();
-    expect(confirm).not.toHaveBeenCalled();
     expect(onSaved).not.toHaveBeenCalled();
     expect(screen.getByText('mine.example.com')).toBeInTheDocument();
     expect(screen.getByLabelText('Force SSO')).toBeChecked();
+  });
+
+  // The question can stay open for minutes.
+  test('does not overwrite a change made while the Force SSO question is open', async () => {
+    const { user } = setup(stored, { jwt: true });
+    confirm.mockImplementation(() => {
+      getPolicy.mockResolvedValue({ ...stored, allowedDomains: ['example.com'] });
+      return true;
+    });
+    await user.click(screen.getByLabelText('Force SSO'));
+    await user.click(save());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Nothing was saved.*changed since you opened this page.*Reload/);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(updatePolicy).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Force SSO')).toBeChecked();
+  });
+
+  test('is not read when the answer to the Force SSO question is no', async () => {
+    const { user } = setup(stored, { jwt: true });
+    let readsBefore = -1;
+    confirm.mockImplementation(() => {
+      readsBefore = getPolicy.mock.calls.length;
+      return false;
+    });
+    await user.click(screen.getByLabelText('Force SSO'));
+    await user.click(save());
+
+    await waitFor(() => expect(save()).toHaveTextContent('Save'));
+    // Once, to word the question.
+    expect(readsBefore).toBe(1);
+    expect(getPolicy).toHaveBeenCalledTimes(1);
+    expect(updatePolicy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   test('saves when only the order differs, or whether an owner has a password', async () => {
@@ -295,7 +328,6 @@ describe('when the stored policy is not what the page shows', () => {
     await user.click(save());
     expect(await screen.findByRole('alert')).toHaveTextContent(/Nothing was saved.*could not be read/);
     expect(updatePolicy).not.toHaveBeenCalled();
-    expect(confirm).not.toHaveBeenCalled();
 
     getPolicy.mockResolvedValue(saved);
     await user.click(save());

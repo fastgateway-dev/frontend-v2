@@ -65,12 +65,13 @@ export function JwtSection({ saved, onSaved, policy }: JwtSectionProps) {
   const hasChanges = enabled !== saved.enabled || !sameProviders(providers, saved.providers);
 
   const save = async (): Promise<SaveOutcome> => {
+    if (enabled && !(await confirmForceSso({ jwtEnabled: true }))) return 'cancelled';
+    // After the question, which can stay open for long.
     const stale = await staleProblem(
       signInApi.getJwt,
       (stored) => stored.enabled === saved.enabled && sameProviders(stored.providers, saved.providers)
     );
     if (stale) return { error: stale };
-    if (enabled && !(await confirmForceSso({ jwtEnabled: true }))) return 'cancelled';
     try {
       const updated = await signInApi.updateJwt({ enabled, providers });
       setEnabled(updated.enabled);

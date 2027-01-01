@@ -59,13 +59,14 @@ export function PolicySection({ saved, onSaved, jwtEnabled }: PolicySectionProps
 
   const save = async (): Promise<SaveOutcome> => {
     setErrors({});
-    const stale = await staleProblem(signInApi.getPolicy, (stored) => samePolicy(stored, saved));
-    if (stale) return { error: stale };
     // The server drops blank entries and the space around the others.
     const allowedDomains = form.allowedDomains.map((d) => d.trim()).filter(Boolean);
     if (form.forceSSO && !(await confirmForceSso({ policy: { ...form, allowedDomains } }))) {
       return 'cancelled';
     }
+    // After the question, which can stay open for long.
+    const stale = await staleProblem(signInApi.getPolicy, (stored) => samePolicy(stored, saved));
+    if (stale) return { error: stale };
     try {
       const updated = await signInApi.updatePolicy(form);
       setForm(toForm(updated));

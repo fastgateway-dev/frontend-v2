@@ -312,7 +312,7 @@ describe('when the stored settings are not what the page shows', () => {
     ['a provider was removed', { enabled: true, providers: [provider(1)] }],
     ['a value was changed', { enabled: true, providers: [provider(1), { ...provider(2), audience: 'other' }] }],
     ['the order was changed', { enabled: true, providers: [provider(2), provider(1)] }],
-  ])('saves and asks nothing, says so and keeps the edits: %s', async (_, stored) => {
+  ])('saves nothing, says so and keeps the edits: %s', async (_, stored) => {
     const { user, onSaved } = setup({}, { ...closed, forceSSO: true });
     getJwt.mockResolvedValue(stored);
     await user.click(button('Remove Proxy 1'));
@@ -320,10 +320,43 @@ describe('when the stored settings are not what the page shows', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/Nothing was saved.*changed since you opened this page.*Reload/);
     expect(updateJwt).not.toHaveBeenCalled();
-    expect(confirm).not.toHaveBeenCalled();
     expect(onSaved).not.toHaveBeenCalled();
     expect(screen.queryByText('Proxy 1')).not.toBeInTheDocument();
     expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+  });
+
+  // The question can stay open for minutes.
+  test('does not overwrite a change made while the Force SSO question is open', async () => {
+    const { user } = setup({ enabled: false }, { ...closed, forceSSO: true });
+    confirm.mockImplementation(() => {
+      getJwt.mockResolvedValue({ enabled: false, providers: [provider(1)] });
+      return true;
+    });
+    await user.click(screen.getByLabelText('Turn on JWT sign-in'));
+    await user.click(save());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Nothing was saved.*changed since you opened this page.*Reload/);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(updateJwt).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Turn on JWT sign-in')).toBeChecked();
+  });
+
+  test('are not read when the answer to the Force SSO question is no', async () => {
+    const { user } = setup({ enabled: false }, { ...closed, forceSSO: true });
+    let readsBefore = -1;
+    confirm.mockImplementation(() => {
+      readsBefore = getJwt.mock.calls.length;
+      return false;
+    });
+    await user.click(screen.getByLabelText('Turn on JWT sign-in'));
+    await user.click(save());
+
+    await waitFor(() => expect(save()).toHaveTextContent('Save'));
+    // Once, to word the question.
+    expect(readsBefore).toBe(1);
+    expect(getJwt).toHaveBeenCalledTimes(1);
+    expect(updateJwt).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   test('saves when the values are the same', async () => {
