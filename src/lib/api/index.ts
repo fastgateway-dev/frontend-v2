@@ -16,6 +16,7 @@ export { clientsApi } from './clients';
 export { clientAttachmentsApi } from './client-attachments';
 export { aiApi } from './ai';
 export { ssoApi } from './sso';
+export { signInApi } from './sign-in';
 export { commentsApi } from './comments';
 export { notificationsApi } from './notifications';
 export { routeVersionsApi } from './route-versions';

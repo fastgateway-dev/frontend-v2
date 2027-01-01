@@ -10,6 +10,9 @@ import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Modal } from '@/components/ui/modal';
 
+/** The accounts that did not start with a password. */
+const AUTH_LABELS: Record<string, string> = { oidc: 'SSO', jwt: 'Proxy' };
+
 export default function UsersPage() {
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
@@ -177,8 +180,8 @@ export default function UsersPage() {
                     </Badge>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <Badge variant={user.authProvider === 'oidc' ? 'info' : 'default'}>
-                      {user.authProvider === 'oidc' ? 'SSO' : 'Local'}
+                    <Badge variant={AUTH_LABELS[user.authProvider ?? ''] ? 'info' : 'default'}>
+                      {AUTH_LABELS[user.authProvider ?? ''] ?? 'Local'}
                     </Badge>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">

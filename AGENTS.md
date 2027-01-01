@@ -230,6 +230,7 @@ The sidebar in `/projects/[projectId]/layout.tsx` contains:
 ### Admin-Only Pages
 
 - `/users` - User management (visible only to `owner`, `super_admin`)
+- `/sso` - **Sign-in** settings (owners only): the policy, OIDC and JWT from a proxy, in `src/components/sign-in/`. Each section is saved on its own. Before a save that can make Force SSO end sessions, ask with `confirmForceSso` (`src/lib/utils/force-sso.ts`), which follows the backend's rule
 
 ## Important Conventions
 

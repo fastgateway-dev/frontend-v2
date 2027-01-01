@@ -12,6 +12,9 @@ import { Badge } from '@/components/ui/badge';
 import { User, Shield, Eye, EyeOff, Check, Key, Users, FolderOpen, ChevronDown, ChevronRight, Plus, Copy, Trash2, Lock, AlertTriangle } from 'lucide-react';
 import type { Team, Project, ProjectPermissions, ApiToken, ApiTokenCapabilities } from '@/types';
 
+/** The accounts that did not start with a password. */
+const AUTH_LABELS: Record<string, string> = { oidc: 'SSO', jwt: 'Proxy' };
+
 type Tab = 'account' | 'security' | 'api-keys' | 'access';
 
 export default function ProfilePage() {
@@ -123,8 +126,8 @@ function AccountTab({ user }: { user: { username: string; email: string; role: s
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Authentication</label>
             <div className="mt-1 flex items-center gap-2">
-              <Badge variant={user?.authProvider === 'oidc' ? 'info' : 'default'}>
-                {user?.authProvider === 'oidc' ? 'SSO' : 'Password'}
+              <Badge variant={AUTH_LABELS[user?.authProvider ?? ''] ? 'info' : 'default'}>
+                {AUTH_LABELS[user?.authProvider ?? ''] ?? 'Password'}
               </Badge>
               {user?.authMethod === 'api_token' && (
                 <Badge variant="warning">

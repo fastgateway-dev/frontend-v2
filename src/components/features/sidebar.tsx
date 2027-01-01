@@ -83,7 +83,7 @@ export function Sidebar({ projectId }: SidebarProps) {
           items: [
             { href: '/users', icon: Users2, label: 'Users' },
             { href: '/teams', icon: Users, label: 'Teams' },
-            { href: '/sso', icon: Shield, label: 'SSO' },
+            { href: '/sso', icon: Shield, label: 'Sign-in' },
           ],
         },
         {

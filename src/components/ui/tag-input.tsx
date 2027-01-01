@@ -3,9 +3,11 @@
 import { useState, useRef, type KeyboardEvent } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
+import { describedByIds } from './input';
 
 export interface TagInputProps {
   label?: string;
+  hint?: string;
   error?: string;
   id?: string;
   value: string[];
@@ -17,6 +19,7 @@ export interface TagInputProps {
 
 export function TagInput({
   label,
+  hint,
   error,
   id,
   value,
@@ -94,6 +97,7 @@ export function TagInput({
             {!disabled && (
               <button
                 type="button"
+                aria-label={`Remove ${tag}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   removeTag(index);
@@ -108,6 +112,8 @@ export function TagInput({
         <input
           ref={inputRef}
           id={id}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={describedByIds(id, hint, error)}
           type="text"
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}
@@ -124,7 +130,8 @@ export function TagInput({
           className="flex-1 min-w-[120px] bg-transparent outline-none text-gray-900 placeholder-gray-400 text-sm py-0.5 disabled:cursor-not-allowed"
         />
       </div>
-      {error && <p className="mt-1 text-sm text-red-500">{error}</p>}
+      {error && <p id={id && `${id}-error`} className="mt-1 text-sm text-red-500">{error}</p>}
+      {hint && <p id={id && `${id}-hint`} className="mt-1 text-xs text-gray-500">{hint}</p>}
     </div>
   );
 }

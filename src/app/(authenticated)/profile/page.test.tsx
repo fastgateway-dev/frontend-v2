@@ -4,7 +4,8 @@ import { authApi } from '@/lib/api/auth';
 
 jest.mock('@/lib/api/auth', () => ({ authApi: { changePassword: jest.fn() } }));
 jest.mock('@/lib/api', () => ({ globalTeamsApi: {}, projectsApi: {}, permissionsApi: {} }));
-jest.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: null }) }));
+let mockUser: object | null = null;
+jest.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: mockUser }) }));
 
 const changePassword = authApi.changePassword as jest.Mock;
 const originalLocation = Object.getOwnPropertyDescriptor(window, 'location')!;
@@ -12,6 +13,7 @@ let location: { href: string };
 
 beforeEach(() => {
   changePassword.mockReset();
+  mockUser = null;
   // jsdom can't navigate, so a plain object records where the page was sent.
   location = { href: '/profile' };
   Object.defineProperty(window, 'location', { configurable: true, value: location });
@@ -60,4 +62,14 @@ it.each([500, 503])('shows the error of a %i and keeps what was typed', async (s
   expect(field('Enter your new password').value).toBe('New-pass1');
   expect(field('Confirm your new password').value).toBe('New-pass1');
   expect(location.href).toBe('/profile');
+});
+
+it.each([
+  ['jwt', 'Proxy'],
+  ['oidc', 'SSO'],
+  ['local', 'Password'],
+])('shows how an account from %s signs in: %s', (authProvider, text) => {
+  mockUser = { username: 'ana', email: 'ana@example.com', role: 'user', authProvider };
+  render(<ProfilePage />);
+  expect(screen.getByText(text)).toBeInTheDocument();
 });
