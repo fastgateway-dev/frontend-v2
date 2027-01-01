@@ -1416,6 +1416,8 @@ export interface WafPolicyConfig {
   paranoiaLevel?: number;
   disabledRuleIDs?: number[];
   customDirectives?: string[];
+  /** Unset means 'Policy': the route has its own Wasm VM. 'Namespace' needs Envoy Gateway 1.10. */
+  vmSharingScope?: 'Policy' | 'Namespace';
 }
 
 export interface WafPolicy {
@@ -1435,6 +1437,7 @@ export interface ProjectCapabilities {
   retryAfterToggleAvailable?: boolean;
   corsOriginRegexAvailable?: boolean;
   udpClientIPRulesAvailable?: boolean;
+  wasmVMSharingAvailable?: boolean;
   envoyGatewayVersionKnown?: boolean;
 }
 

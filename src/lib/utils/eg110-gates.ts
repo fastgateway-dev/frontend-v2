@@ -6,7 +6,8 @@ export type EG110Feature =
   | 'healthCheckOptions'
   | 'retryAfterToggle'
   | 'corsOriginRegex'
-  | 'udpClientIPRules';
+  | 'udpClientIPRules'
+  | 'wasmVMSharing';
 
 export interface FeatureGate {
   available: boolean;
@@ -25,6 +26,7 @@ const CAPABILITY_FIELD = {
   retryAfterToggle: 'retryAfterToggleAvailable',
   corsOriginRegex: 'corsOriginRegexAvailable',
   udpClientIPRules: 'udpClientIPRulesAvailable',
+  wasmVMSharing: 'wasmVMSharingAvailable',
 } as const satisfies Record<EG110Feature, keyof ProjectCapabilities>;
 
 /** `caps` is null while loading, or after a failed fetch when `fetchFailed` is true. */

@@ -24,6 +24,12 @@ test('unknown note when the version is unknown', () => {
     .toBe(EG110_NOTE_UNKNOWN);
 });
 
+test('WAF VM sharing follows its own capability', () => {
+  expect(featureGate(caps({ wasmVMSharingAvailable: true, envoyGatewayVersionKnown: true }), 'wasmVMSharing')).toEqual(OPEN_GATE);
+  expect(featureGate(caps({ wasmVMSharingAvailable: false, envoyGatewayVersionKnown: true }), 'wasmVMSharing').note)
+    .toBe(EG110_NOTE_NEEDS);
+});
+
 test('a missing capability (older backend) counts as false with the unknown note', () => {
   expect(featureGate(caps({}), 'retryAfterToggle')).toEqual({ available: false, note: EG110_NOTE_UNKNOWN });
 });
