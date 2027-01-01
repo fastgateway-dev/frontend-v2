@@ -25,13 +25,32 @@ const listLog = async (
   );
 };
 
+/**
+ * The error of a request for a file comes as a file too. Puts what the server
+ * wrote in its place, as other failed requests have it.
+ */
+const unpackError = async (error: unknown): Promise<void> => {
+  const response = (error as { response?: { data?: unknown } } | null)?.response;
+  if (!(response?.data instanceof Blob) || !response.data.type.startsWith('application/json')) return;
+  try {
+    response.data = JSON.parse(await response.data.text());
+  } catch {
+    // Not the server's error after all.
+  }
+};
+
 const exportLog = async (path: string, resourceType?: string, action?: string, userId?: string): Promise<Blob> => {
-  const response = await apiClient.get(`${path}/export`, {
-    params: { resourceType, action, userId },
-    headers: { Accept: 'text/csv' },
-    responseType: 'blob',
-  });
-  return expectShape<Blob>(response.data, (file) => Boolean(file.type?.startsWith('text/csv')));
+  try {
+    const response = await apiClient.get(`${path}/export`, {
+      params: { resourceType, action, userId },
+      headers: { Accept: 'text/csv' },
+      responseType: 'blob',
+    });
+    return expectShape<Blob>(response.data, (file) => Boolean(file.type?.startsWith('text/csv')));
+  } catch (error) {
+    await unpackError(error);
+    throw error;
+  }
 };
 
 const cleanupLog = async (path: string, days: number): Promise<CleanupResult> => {

@@ -27,7 +27,15 @@ const cleanup = jest.fn();
 
 const show = (props: Partial<Parameters<typeof AuditLogView>[0]> = {}) =>
   render(
-    <AuditLogView title="Some Log" list={list} exportCsv={exportCsv} cleanup={cleanup} exportName="some-log" {...props} />
+    <AuditLogView
+      title="Some Log"
+      cleanupScope="Only entries of this kind."
+      list={list}
+      exportCsv={exportCsv}
+      cleanup={cleanup}
+      exportName="some-log"
+      {...props}
+    />
   );
 
 const button = (name: string) => screen.getByRole('button', { name });
@@ -86,15 +94,22 @@ describe('the list', () => {
 
   test('a first load that fails is not an empty log, and can be tried again', async () => {
     const user = userEvent.setup();
-    list.mockRejectedValueOnce(refusal(403, 'Insufficient permissions'));
+    list.mockRejectedValueOnce(refusal(500, 'database is down'));
     show();
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'The audit log could not be loaded: Insufficient permissions'
-    );
+    expect(await screen.findByRole('alert')).toHaveTextContent('The audit log could not be loaded: database is down.');
     expect(screen.queryByText('No audit logs yet')).not.toBeInTheDocument();
     await user.click(button('Try again'));
     expect(await screen.findByText(/name-a/)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('a load that is not allowed does not offer to try again', async () => {
+    list.mockRejectedValueOnce(refusal(403, 'Insufficient permissions'));
+    show();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The audit log could not be loaded: Insufficient permissions.'
+    );
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
   test('a page that fails leaves the one on screen, and Try again asks for it again', async () => {
@@ -143,6 +158,17 @@ describe('an entry', () => {
     expect(container.querySelector('img')).toBeNull();
   });
 
+  test('has what entryDetails gives for it on its second line, as text', async () => {
+    show({ entryDetails: (log) => [`id ${log.id}`, '<b>x</b>'] });
+    expect(await screen.findByText(/^by ana · id a · <b>x<\/b> · \d/)).toBeInTheDocument();
+  });
+
+  test('has only the person and the time there otherwise', async () => {
+    list.mockResolvedValue(answer([entry('a', { ipAddress: '10.0.0.1', details: { method: 'jwt' } })]));
+    show();
+    expect(await screen.findByText(`by ana · ${new Date('2027-01-01T00:00:00Z').toLocaleString()}`)).toBeInTheDocument();
+  });
+
   test('has what entryAction gives for it', async () => {
     show({ entryAction: (log) => <a href="/somewhere">Open {log.id}</a> });
     expect(await screen.findByRole('link', { name: 'Open a' })).toBeInTheDocument();
@@ -189,15 +215,29 @@ describe('the export', () => {
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
+
+  test.each([
+    ['why, and to try again', refusal(500, 'database is down.'), 'could not be exported: database is down. Try again.'],
+    ['why, and not to try again after a 403', refusal(403, 'Insufficient permissions'), 'could not be exported: Insufficient permissions.'],
+    ['so after a 403 without a text', { response: { status: 403, data: '<html>' } }, 'could not be exported.'],
+  ])('that the server refuses says %s', async (_, error, text) => {
+    const user = userEvent.setup();
+    exportCsv.mockRejectedValueOnce(error);
+    show();
+    await screen.findByText(/name-a/);
+    await user.click(button('Export CSV'));
+    expect((await screen.findByRole('alert')).textContent).toBe(`The audit log ${text}`);
+  });
 });
 
 describe('the clean-up', () => {
   test('first says what will be deleted, and deletes nothing when cancelled', async () => {
     const user = userEvent.setup();
-    show({ scope: 'Only entries of this kind.' });
+    show();
     await screen.findByText(/name-a/);
+    expect(screen.queryByText('Only entries of this kind.')).not.toBeInTheDocument();
     await openCleanup(user);
-    const dialog = screen.getByText(/permanently delete audit logs older than/).parentElement as HTMLElement;
+    const dialog = screen.getByText(/permanently delete audit logs older than 90 days\./).parentElement as HTMLElement;
     expect(dialog).toHaveTextContent('This action cannot be undone.');
     expect(within(dialog).getByText('Only entries of this kind.')).toBeInTheDocument();
     await user.click(button('Cancel'));
@@ -214,7 +254,7 @@ describe('the clean-up', () => {
     await user.click(button('Next'));
     await screen.findByText(/name-p2/);
     const days = await openCleanup(user);
-    expect(days).toHaveValue(90);
+    expect(days).toHaveValue('90');
     await user.clear(days);
     await user.type(days, '30');
     list.mockReset();
@@ -245,19 +285,31 @@ describe('the clean-up', () => {
     expect(screen.queryByText(/name-p2/)).not.toBeInTheDocument();
   });
 
-  test.each(['', '0', '-5', '1.5', '36501'])('cannot be started with "%s" days', async (value) => {
-    const user = userEvent.setup();
-    show();
-    await screen.findByText(/name-a/);
-    const days = await openCleanup(user);
-    await user.clear(days);
-    if (value) await user.type(days, value);
-    expect(button('Delete Old Logs')).toBeDisabled();
-    expect(screen.getByText('Enter a whole number from 1 to 36500')).toBeInTheDocument();
-  });
+  // A wrong reading deletes too much for good: 1.000 is not 1.
+  test.each(['', '0', '-5', '+5', '1.5', '1e3', '1,000', '1.000', '90.000', '1 000', '90 ', '٣٠', '36501', '9'.repeat(400)])(
+    'cannot be started with "%s" days, and names no number',
+    async (value) => {
+      const user = userEvent.setup();
+      show();
+      await screen.findByText(/name-a/);
+      const days = await openCleanup(user);
+      await user.clear(days);
+      if (value) await user.type(days, value);
+      expect(days).toHaveValue(value);
+      expect(button('Delete Old Logs')).toBeDisabled();
+      expect(days).toHaveAccessibleDescription(
+        'Write the days with digits only, for example 1000. At least 1, at most 36500.'
+      );
+      expect(screen.getByText(/permanently delete/).textContent).not.toMatch(/\d/);
+    }
+  );
 
-  // Read digit by digit, 1e3 would be 1, and all but the last day would go.
-  test.each([['1e3', 1000], ['36500', 36500]])('takes "%s" as %i days', async (value, sent) => {
+  test.each([
+    ['1', 1, '1 day'],
+    ['007', 7, '7 days'],
+    ['1000', 1000, '1000 days'],
+    ['36500', 36500, '36500 days'],
+  ])('with "%s" sends %i, the number that the dialog names', async (value, sent, named) => {
     const user = userEvent.setup();
     cleanup.mockResolvedValue({ deleted: 0, message: 'Deleted 0' });
     show();
@@ -265,9 +317,30 @@ describe('the clean-up', () => {
     const days = await openCleanup(user);
     await user.clear(days);
     await user.type(days, value);
+    expect(screen.getByText(new RegExp(`permanently delete audit logs older than ${named}\\.`))).toBeInTheDocument();
     await user.click(button('Delete Old Logs'));
     await screen.findByText('Deleted 0');
     expect(cleanup.mock.calls).toEqual([[sent]]);
+  });
+
+  test('keeps naming the number that was sent while it runs, also in a dialog opened again', async () => {
+    const user = userEvent.setup();
+    let finish: (value: unknown) => void = () => {};
+    cleanup.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    show();
+    await screen.findByText(/name-a/);
+    const days = await openCleanup(user);
+    await user.clear(days);
+    await user.type(days, '30');
+    await user.click(button('Delete Old Logs'));
+    await user.type(days, '5');
+    expect(screen.getByText(/older than 30 days\./)).toBeInTheDocument();
+    await user.click(button('Cancel'));
+    expect(await openCleanup(user)).toHaveValue('30');
+    expect(screen.getByText(/older than 30 days\./)).toBeInTheDocument();
+    await act(async () => finish({ deleted: 1, message: 'Deleted 1' }));
+    expect(screen.getByText('Deleted 1')).toBeInTheDocument();
+    expect(cleanup.mock.calls).toEqual([[30]]);
   });
 
   test('that the server refuses says why and leaves the list', async () => {

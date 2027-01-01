@@ -1,5 +1,6 @@
 import { auditApi } from './audit';
 import apiClient from './client';
+import { serverError } from '@/lib/utils/settings-error';
 
 jest.mock('./client');
 
@@ -45,4 +46,17 @@ test('refuses an answer that is not from the server', async () => {
   await expect(auditApi.listSystem()).rejects.toThrow();
   client.get.mockResolvedValue({ data: new Blob([html], { type: 'text/html' }) });
   await expect(auditApi.exportSystem()).rejects.toThrow();
+});
+
+// The error of a request for a file comes as a file too. jsdom has no Blob.text.
+test.each([
+  ['{"error":"Insufficient permissions"}', 'application/json; charset=utf-8', 'Insufficient permissions'],
+  ['{"error":"Insuff', 'application/json', undefined],
+  ['<html>Forbidden</html>', 'text/html', undefined],
+])('a refused export has the text of the server: %s', async (body, type, text) => {
+  const data = Object.assign(new Blob([body], { type }), { text: async () => body });
+  client.get.mockRejectedValue({ response: { status: 403, data } });
+  const error = await auditApi.exportSystem().catch((e) => e);
+  expect(error.response.status).toBe(403);
+  expect(serverError(error)).toBe(text);
 });

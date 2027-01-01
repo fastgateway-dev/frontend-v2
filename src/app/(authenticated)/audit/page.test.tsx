@@ -13,6 +13,7 @@ const signIn = {
   resourceType: 'user',
   resourceName: 'ana',
   details: { method: 'jwt', provider: 'Teleport', approvalId: 'a1' },
+  ipAddress: '10.0.0.1',
   createdAt: '2027-01-01T00:00:00Z',
 };
 
@@ -59,4 +60,51 @@ test("shows the server's refusal to a person who is not an owner", async () => {
   client.get.mockRejectedValue({ response: { status: 403, data: { error: 'Insufficient permissions' } } });
   render(<SystemAuditLogPage />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Insufficient permissions');
+});
+
+const secondLine = async (entry: Record<string, unknown>) => {
+  client.get.mockResolvedValue({
+    data: { data: [{ ...signIn, ...entry }], pagination: { page: 1, limit: 50, total: 1, totalPages: 1 } },
+  });
+  render(<SystemAuditLogPage />);
+  const line = (await screen.findByText(/^by ana/)).textContent ?? '';
+  const end = ` · ${new Date(signIn.createdAt).toLocaleString()}`;
+  expect(line.endsWith(end)).toBe(true);
+  return line.slice(0, -end.length);
+};
+
+test.each([
+  [{ method: 'jwt', provider: 'Teleport' }, 'JWT from a proxy (Teleport)'],
+  [{ method: 'oidc', provider: 'Example ID' }, 'OIDC (Example ID)'],
+  [{ method: 'password', provider: '' }, 'password'],
+  [{ method: 'passkey' }, 'passkey'],
+  [{ method: 'constructor' }, 'constructor'],
+  [{ method: '<b>x</b>', provider: '<i>y</i>' }, '<b>x</b> (<i>y</i>)'],
+  [{ provider: 'Teleport' }, 'Teleport'],
+])('says how someone signed in: %p', async (details, text) => {
+  expect(await secondLine({ details })).toBe(`by ana · ${text} · 10.0.0.1`);
+});
+
+test.each([[undefined], [null], ['method'], [7], [[1, { method: 'jwt' }]], [{ method: { a: 1 }, provider: ['x'] }], [{ method: ' ' }]])(
+  'leaves out what the details do not say: %p',
+  async (details) => {
+    expect(await secondLine({ details })).toBe('by ana · 10.0.0.1');
+  }
+);
+
+test.each([[undefined], [''], [7]])('leaves out an address that is not there: %p', async (ipAddress) => {
+  expect(await secondLine({ ipAddress, details: { method: 'password' } })).toBe('by ana · password');
+});
+
+test.each([
+  [{ days: 30, deleted: 51 }, ' · older than 30 days, 51 deleted'],
+  [{ days: 1, deleted: 0 }, ' · older than 1 day, 0 deleted'],
+  [{ days: '30', deleted: null }, ''],
+])('says what a clean-up deleted: %p', async (details, text) => {
+  const entry = { action: 'delete', resourceType: 'audit_log', resourceName: undefined, ipAddress: undefined, details };
+  expect(await secondLine(entry)).toBe(`by ana${text}`);
+});
+
+test('takes only the entry of a clean-up for one', async () => {
+  expect(await secondLine({ ipAddress: undefined, details: { days: 30, deleted: 51 } })).toBe('by ana');
 });

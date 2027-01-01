@@ -13,14 +13,17 @@ const MAX_CLEANUP_DAYS = 36500;
 
 interface AuditLogViewProps {
   title: string;
-  /** Which entries this log has, in a sentence. Also shown before a clean-up. */
-  scope?: string;
+  description?: string;
+  /** Which entries a clean-up can delete, in a sentence. Shown before it. */
+  cleanupScope: string;
   /** Must stay the same function: the log is loaded afresh when it changes. */
   list: (page: number, limit: number) => Promise<PaginatedResponse<AuditLog>>;
   exportCsv: () => Promise<Blob>;
   cleanup: (days: number) => Promise<{ deleted: number; message: string }>;
   /** The name of the exported file, without the date and the extension. */
   exportName: string;
+  /** What else to say about an entry, next to who did it and when. */
+  entryDetails?: (log: AuditLog) => string[];
   /** What to show at the end of an entry, such as a link. */
   entryAction?: (log: AuditLog) => ReactNode;
 }
@@ -32,12 +35,26 @@ interface Shown {
   total: number;
 }
 
-/** The number of days, or null when the server would refuse it. */
+/**
+ * The number of days, or null when it is not one that the server takes. Digits
+ * only: "1.000" and "1,000" mean a thousand to some people and one to others,
+ * and a clean-up with the wrong one can't be undone.
+ */
 const parseDays = (text: string): number | null => {
-  // Not parseInt: it reads "1e3", which a number field takes, as 1.
-  const days = Number(text);
-  return Number.isInteger(days) && days >= 1 && days <= MAX_CLEANUP_DAYS ? days : null;
+  const days = /^\d+$/.test(text) ? Number(text) : 0;
+  return days >= 1 && days <= MAX_CLEANUP_DAYS ? days : null;
 };
+
+interface Failure {
+  /** The server's own text, if it gave one. */
+  reason?: string;
+  isForbidden: boolean;
+}
+
+const toFailure = (error: unknown): Failure => ({
+  reason: serverError(error)?.replace(/\.$/, ''),
+  isForbidden: (error as { response?: { status?: number } } | null)?.response?.status === 403,
+});
 
 const getActionBadge = (action: string) => {
   switch (action) {
@@ -67,8 +84,9 @@ function Problem({ children }: { children: ReactNode }) {
   );
 }
 
-function Entry({ log, action }: { log: AuditLog; action: ReactNode }) {
+function Entry({ log, details, action }: { log: AuditLog; details: string[]; action: ReactNode }) {
   const domainName = log.details?.domainName;
+  const secondLine = [`by ${log.username}`, ...details, new Date(log.createdAt).toLocaleString()].join(' · ');
   return (
     <Card>
       <CardContent className="py-3">
@@ -82,9 +100,7 @@ function Entry({ log, action }: { log: AuditLog; action: ReactNode }) {
                   <span className="text-sm font-normal text-gray-500 ml-1">({domainName})</span>
                 ) : null}
               </p>
-              <p className="text-sm text-gray-500">
-                by {log.username} · {new Date(log.createdAt).toLocaleString()}
-              </p>
+              <p className="text-sm text-gray-500">{secondLine}</p>
             </div>
           </div>
           {action}
@@ -95,14 +111,24 @@ function Entry({ log, action }: { log: AuditLog; action: ReactNode }) {
 }
 
 /** An audit log with its pages, export and clean-up. For another log, give it another key. */
-export function AuditLogView({ title, scope, list, exportCsv, cleanup, exportName, entryAction }: AuditLogViewProps) {
+export function AuditLogView({
+  title,
+  description = 'Track all changes and actions',
+  cleanupScope,
+  list,
+  exportCsv,
+  cleanup,
+  exportName,
+  entryDetails,
+  entryAction,
+}: AuditLogViewProps) {
   const [shown, setShown] = useState<Shown | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState<{ page: number; text: string } | null>(null);
+  const [loadError, setLoadError] = useState<(Failure & { page: number }) | null>(null);
   const latestLoad = useRef(0);
 
   const [isExporting, setIsExporting] = useState(false);
-  const [hasExportFailed, setHasExportFailed] = useState(false);
+  const [exportError, setExportError] = useState<Failure | null>(null);
 
   const [showCleanupModal, setShowCleanupModal] = useState(false);
   const [cleanupDays, setCleanupDays] = useState('90');
@@ -128,7 +154,7 @@ export function AuditLogView({ title, scope, list, exportCsv, cleanup, exportNam
         setLoadError(null);
       } catch (error) {
         if (isLatest()) {
-          setLoadError({ page, text: serverError(error) ?? 'the server did not answer as expected' });
+          setLoadError({ ...toFailure(error), page });
         }
       } finally {
         if (isLatest()) setIsLoading(false);
@@ -143,7 +169,7 @@ export function AuditLogView({ title, scope, list, exportCsv, cleanup, exportNam
 
   const handleExportCSV = async () => {
     setIsExporting(true);
-    setHasExportFailed(false);
+    setExportError(null);
     try {
       const blob = await exportCsv();
       const url = window.URL.createObjectURL(blob);
@@ -155,8 +181,8 @@ export function AuditLogView({ title, scope, list, exportCsv, cleanup, exportNam
       a.click();
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
-    } catch {
-      setHasExportFailed(true);
+    } catch (error) {
+      setExportError(toFailure(error));
     } finally {
       setIsExporting(false);
     }
@@ -217,14 +243,15 @@ export function AuditLogView({ title, scope, list, exportCsv, cleanup, exportNam
       <div className="flex items-center justify-between gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">{title}</h1>
-          <p className="text-gray-600 mt-1">{scope ?? 'Track all changes and actions'}</p>
+          <p className="text-gray-600 mt-1">{description}</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <Button
             variant="danger"
             onClick={() => {
               setCleanupResult(null);
-              setCleanupDays('90');
+              // While a clean-up runs, the dialog shows the number that was sent.
+              if (!isCleaning) setCleanupDays('90');
               setShowCleanupModal(true);
             }}
           >
@@ -242,16 +269,23 @@ export function AuditLogView({ title, scope, list, exportCsv, cleanup, exportNam
         </div>
       </div>
 
-      {hasExportFailed && <Problem>The audit log could not be exported. Try again.</Problem>}
+      {exportError && (
+        <Problem>
+          The audit log could not be exported{exportError.reason && `: ${exportError.reason}`}.
+          {!exportError.isForbidden && ' Try again.'}
+        </Problem>
+      )}
       {loadError && (
         <Problem>
           <p className="min-w-0 break-words">
-            The audit log could not be loaded: {loadError.text}
-            {shown && '. The logs below were loaded before.'}
+            The audit log could not be loaded: {loadError.reason ?? 'the server did not answer as expected'}.
+            {shown && ' The logs below were loaded before.'}
           </p>
-          <Button variant="secondary" size="sm" onClick={() => load(loadError.page)} isLoading={isLoading}>
-            Try again
-          </Button>
+          {!loadError.isForbidden && (
+            <Button variant="secondary" size="sm" onClick={() => load(loadError.page)} isLoading={isLoading}>
+              Try again
+            </Button>
+          )}
         </Problem>
       )}
       {/* The dialog was closed before the clean-up ended. */}
@@ -270,7 +304,7 @@ export function AuditLogView({ title, scope, list, exportCsv, cleanup, exportNam
         <>
           <div className="space-y-3">
             {shown.logs.map((log) => (
-              <Entry key={log.id} log={log} action={entryAction?.(log)} />
+              <Entry key={log.id} log={log} details={entryDetails?.(log) ?? []} action={entryAction?.(log)} />
             ))}
           </div>
 
@@ -309,20 +343,28 @@ export function AuditLogView({ title, scope, list, exportCsv, cleanup, exportNam
       <Modal isOpen={showCleanupModal} onClose={closeCleanup} title="Cleanup Audit Logs">
         <div className="space-y-4">
           <p className="text-gray-600">
-            This will permanently delete audit logs older than the specified number of days.
+            {days === null
+              ? 'This will permanently delete old audit logs.'
+              : `This will permanently delete audit logs older than ${days} ${days === 1 ? 'day' : 'days'}.`}{' '}
             This action cannot be undone.
           </p>
-          {scope && <p className="text-gray-600">{scope}</p>}
+          <p className="text-gray-600">{cleanupScope}</p>
 
           <Input
             id="cleanup-days"
             label="Delete logs older than (days)"
-            type="number"
-            min={1}
-            max={MAX_CLEANUP_DAYS}
+            // Not a number field: that can show one thing and give another.
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
             value={cleanupDays}
             onChange={(e) => setCleanupDays(e.target.value)}
-            error={days === null ? `Enter a whole number from 1 to ${MAX_CLEANUP_DAYS}` : undefined}
+            disabled={isCleaning}
+            error={
+              days === null
+                ? `Write the days with digits only, for example 1000. At least 1, at most ${MAX_CLEANUP_DAYS}.`
+                : undefined
+            }
           />
 
           {cleanupMessage}

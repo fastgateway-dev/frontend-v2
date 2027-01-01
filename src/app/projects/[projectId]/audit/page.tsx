@@ -33,6 +33,7 @@ export default function AuditLogPage() {
     <AuditLogView
       key={projectId}
       title="Audit Log"
+      cleanupScope="Only entries of this project."
       list={list}
       exportCsv={() => auditApi.export(projectId)}
       cleanup={(days) => auditApi.cleanup(projectId, days)}

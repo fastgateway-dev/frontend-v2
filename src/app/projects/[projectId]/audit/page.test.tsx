@@ -15,6 +15,7 @@ const entry = (id: string, details?: unknown) => ({
   resourceType: 'route',
   resourceName: id,
   details,
+  ipAddress: '10.0.0.1',
   createdAt: '2027-01-01T00:00:00Z',
 });
 const answer = (...data: unknown[]) => ({ data, pagination: { page: 1, limit: 50, total: data.length, totalPages: 1 } });
@@ -40,6 +41,8 @@ test("lists, exports and cleans up the project's log", async () => {
   expect(await screen.findByText('APPROVED')).toBeInTheDocument();
   expect(screen.getByRole('heading', { level: 1, name: 'Audit Log' })).toBeInTheDocument();
   expect(screen.getByText('Track all changes and actions')).toBeInTheDocument();
+  expect(screen.getByText(`by ana · ${new Date('2027-01-01T00:00:00Z').toLocaleString()}`)).toBeInTheDocument();
+  expect(screen.queryByText('Only entries of this project.')).not.toBeInTheDocument();
   expect(list.mock.calls).toEqual([['p1', 1, 50]]);
 
   await user.click(screen.getByRole('button', { name: 'Export CSV' }));
@@ -48,6 +51,7 @@ test("lists, exports and cleans up the project's log", async () => {
   expect(auditApi.export).toHaveBeenCalledWith('p1');
 
   await user.click(screen.getByRole('button', { name: 'Cleanup' }));
+  expect(screen.getByText('Only entries of this project.')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Delete Old Logs' }));
   expect(await screen.findByText('Deleted 2')).toBeInTheDocument();
   expect(auditApi.cleanup).toHaveBeenCalledWith('p1', 90);
