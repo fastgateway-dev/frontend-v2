@@ -9,6 +9,7 @@ import {
   mldsaTLS12NoteShown,
   mtlsOptionalLocked,
   parseCurveList,
+  servedManagedCertificateId,
   unknownCurveHint,
 } from './domain-settings';
 
@@ -180,5 +181,23 @@ describe('mldsaTLS12NoteShown', () => {
     expect(mldsaTLS12NoteShown(true, 'TLS1.2')).toBe(true);
     expect(mldsaTLS12NoteShown(true, 'TLS1.3')).toBe(false);
     expect(mldsaTLS12NoteShown(false, 'TLS1.2')).toBe(false);
+  });
+});
+
+describe('servedManagedCertificateId', () => {
+  const fk = '11111111-2222-3333-4444-555555555555';
+  const id = '0f8c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f';
+
+  it.each([
+    ['the managed certificate FK', fk, `cert-${id}`, fk],
+    ['the UUID of a cert-<uuid> secret', undefined, `cert-${id}`, id],
+    ['an uppercase UUID', undefined, `cert-${id.toUpperCase()}`, id.toUpperCase()],
+    ['nothing for a partial UUID', undefined, 'cert-abc', null],
+    ['nothing for another secret', undefined, 'my-tls', null],
+    ['nothing for a longer name', undefined, `cert-${id}-old`, null],
+    ['nothing for a prefixed name', undefined, `my-cert-${id}`, null],
+    ['nothing when both are empty', '', '', null],
+  ])('returns %s', (_name, managedId, secretName, expected) => {
+    expect(servedManagedCertificateId(managedId, secretName)).toBe(expected);
   });
 });

@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Plus, AlertTriangle, Info, X, Shield, Trash2, Upload, Sparkles, MessageSquare, Globe } from 'lucide-react';
 import { Button, Card, CardContent, Badge, Tabs, TabsList, TabsTrigger, TabsContent, Accordion, AccordionItem, AccordionTrigger, AccordionContent, Input, InfoTooltip, Select, Checkbox } from '@/components/ui';
-import { domainsApi, domainTemplatesApi } from '@/lib/api';
+import { certificatesApi, domainsApi, domainTemplatesApi } from '@/lib/api';
 import { aiApi } from '@/lib/api/ai';
 import { dnsRecordsApi } from '@/lib/api/dns-records';
 import { dnsZonesApi } from '@/lib/api/dns-zones';
@@ -22,11 +22,14 @@ import {
   mldsaTLS12NoteShown,
   mtlsOptionalLocked,
   parseCurveList,
+  servedManagedCertificateId,
   unknownCurveHint,
 } from '@/lib/utils/domain-settings';
 import { featureGate, gatedControl } from '@/lib/utils/eg110-gates';
 import { useProjectCapabilities } from '@/hooks/useProjectCapabilities';
 import {
+  HTTP3_MLDSA_REFUSAL,
+  isMLDSA,
   MLDSA_SWITCH_CUSTOM_SIGALGS,
   MLDSA_SWITCH_HELP,
   MLDSA_SWITCH_LABEL,
@@ -43,7 +46,7 @@ import ResponseOverrideForm from '@/components/ResponseOverrideForm';
 import LuaExtensionForm from '@/components/LuaExtensionForm';
 import WasmExtensionForm from '@/components/WasmExtensionForm';
 import ExtProcExtensionForm from '@/components/ExtProcExtensionForm';
-import type { Domain, DomainTemplate, DomainSettings, TLSProfile, TLSSecretInfo, MTLSCACert, MTLSSANEntry, AIReviewResult, AIChatContext, CompressionType, LoadBalancerType, ConsistentHashType, RetryConfig, RetryOn, PerRetryPolicy, BackOffPolicy, CircuitBreakerConfig, RequestBufferConfig, ResponseOverrideRule, BTPTimeoutConfig, BackendTrafficPolicyConfig, EnvoyExtensionPolicyConfig, LuaExtensionConfig, WasmExtensionConfig, ExtProcExtensionConfig, DomainDNSRecord, DNSRecordType, DNSRecordInput, DNSHostedZone, DNSProviderCredential } from '@/types';
+import type { Domain, DomainTemplate, DomainSettings, TLSProfile, TLSSecretInfo, ManagedCertificate, MTLSCACert, MTLSSANEntry, AIReviewResult, AIChatContext, CompressionType, LoadBalancerType, ConsistentHashType, RetryConfig, RetryOn, PerRetryPolicy, BackOffPolicy, CircuitBreakerConfig, RequestBufferConfig, ResponseOverrideRule, BTPTimeoutConfig, BackendTrafficPolicyConfig, EnvoyExtensionPolicyConfig, LuaExtensionConfig, WasmExtensionConfig, ExtProcExtensionConfig, DomainDNSRecord, DNSRecordType, DNSRecordInput, DNSHostedZone, DNSProviderCredential } from '@/types';
 
 // TLS Profile presets
 const TLS_PROFILES: Record<TLSProfile, { label: string; description: string; minVersion: string; maxVersion: string; ciphers: string[] }> = {
@@ -94,6 +97,16 @@ function HTTP3MTLSWarning({ className = '' }: { className?: string }) {
       <div className="flex items-start gap-2">
         <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0 mt-0.5" />
         <p className="text-xs text-amber-700">{HTTP3_MTLS_WARNING}</p>
+      </div>
+    </div>
+  );
+}
+function HTTP3MLDSAWarning({ className = '' }: { className?: string }) {
+  return (
+    <div className={`p-3 bg-amber-50 border border-amber-200 rounded-lg ${className}`}>
+      <div className="flex items-start gap-2">
+        <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0 mt-0.5" />
+        <p className="text-xs text-amber-700">{HTTP3_MLDSA_REFUSAL}</p>
       </div>
     </div>
   );
@@ -172,6 +185,12 @@ export default function DomainSettingsPage() {
 
   // HTTP/3 state
   const [http3Enabled, setHttp3Enabled] = useState(false);
+  // What the server has saved, which is what it checks a certificate change against.
+  const [storedHttp3, setStoredHttp3] = useState(false);
+
+  // Managed certificates by id, for the HTTP/3 warning. Null when the fetch failed.
+  const [managedCerts, setManagedCerts] = useState<Record<string, ManagedCertificate | null>>({});
+  const requestedCertIds = useRef(new Set<string>());
 
   // TLS state
   const [tlsProfile, setTlsProfile] = useState<TLSProfile>('custom');
@@ -274,6 +293,20 @@ export default function DomainSettingsPage() {
   useEffect(() => {
     loadData();
   }, [projectId, domainId]);
+
+  const servedCertId = servedManagedCertificateId(domain?.managedCertificateId, domain?.tlsSecretName);
+  const typedCertId = servedManagedCertificateId(undefined, certSecretName);
+
+  useEffect(() => {
+    for (const id of [servedCertId, typedCertId]) {
+      if (!id || requestedCertIds.current.has(id)) continue;
+      requestedCertIds.current.add(id);
+      certificatesApi
+        .get(projectId, id)
+        .catch(() => null)
+        .then((cert) => setManagedCerts((prev) => ({ ...prev, [id]: cert })));
+    }
+  }, [projectId, servedCertId, typedCertId]);
 
   // Save Settings is far below the notice, so bring the notice to the user.
   useEffect(() => {
@@ -546,6 +579,7 @@ export default function DomainSettingsPage() {
 
     // HTTP/3
     setHttp3Enabled(settingsData?.settings?.http3?.enabled ?? false);
+    setStoredHttp3(settingsData?.settings?.http3?.enabled ?? false);
 
     // TLS
     const tls = settingsData?.settings?.tls;
@@ -1001,6 +1035,7 @@ export default function DomainSettingsPage() {
     try {
       const input = buildSettingsInput();
       const response = await domainsApi.updateSettings(projectId, domainId, input);
+      setStoredHttp3(http3Enabled);
       if (response?.warnings?.length) {
         setSaveWarnings(response.warnings);
         // The page stays open, so the manifests must catch up with the save.
@@ -1101,6 +1136,8 @@ export default function DomainSettingsPage() {
   const mtlsOptionalShown = effectiveMtlsOptional(mtlsOptional, mtlsSanWhitelist, mtlsHashWhitelist);
   const curveHint = unknownCurveHint(parseCurveList(tlsCurves));
   const showHttp3MTLSWarning = http3MTLSConflict(http3Enabled, mtlsEnabled);
+  const servedCertIsMLDSA = isMLDSA(servedCertId ? managedCerts[servedCertId]?.keyAlgorithm : undefined);
+  const typedCertIsMLDSA = isMLDSA(typedCertId ? managedCerts[typedCertId]?.keyAlgorithm : undefined);
   const mldsaGate = featureGate(capabilities, 'mldsaCertificates', fetchFailed);
   const mldsaControl = mldsaSwitchControl(
     mldsaGate,
@@ -1250,6 +1287,7 @@ export default function DomainSettingsPage() {
                       {secretWarning && (
                         <p className="mt-1 text-sm text-amber-600">{secretWarning}</p>
                       )}
+                      {storedHttp3 && typedCertIsMLDSA && <HTTP3MLDSAWarning className="mt-2" />}
                     </div>
 
                     {certError && (
@@ -1627,6 +1665,7 @@ export default function DomainSettingsPage() {
                                 </div>
                               )}
                               {showHttp3MTLSWarning && <HTTP3MTLSWarning className="ml-7 mt-3" />}
+                              {http3Enabled && servedCertIsMLDSA && <HTTP3MLDSAWarning className="ml-7 mt-3" />}
                             </div>
                           </AccordionContent>
                         </AccordionItem>

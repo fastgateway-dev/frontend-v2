@@ -95,3 +95,13 @@ export function mldsaSwitchPayload(mtlsEnabled: boolean, value: boolean): boolea
 export function mldsaTLS12NoteShown(value: boolean, tlsMaxVersion: string): boolean {
   return value && tlsMaxVersion === 'TLS1.2';
 }
+
+const CERT_SECRET_NAME = /^cert-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/** The managed certificate a domain serves: its FK, else a secret named cert-<uuid>. */
+export function servedManagedCertificateId(
+  managedCertificateId: string | undefined,
+  tlsSecretName: string | undefined
+): string | null {
+  return managedCertificateId || CERT_SECRET_NAME.exec(tlsSecretName ?? '')?.[1] || null;
+}

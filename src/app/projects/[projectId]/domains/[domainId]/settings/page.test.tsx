@@ -8,6 +8,7 @@ jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: mockPush }),
 }));
 jest.mock('@/lib/api', () => ({
+  certificatesApi: { get: jest.fn() },
   projectsApi: { getCapabilities: jest.fn().mockResolvedValue({}) },
   domainTemplatesApi: { get: jest.fn() },
   domainsApi: {
@@ -23,8 +24,9 @@ jest.mock('@/lib/api/ai', () => ({ aiApi: { getStatus: jest.fn().mockResolvedVal
 jest.mock('@/lib/api/dns-records', () => ({ dnsRecordsApi: { get: jest.fn().mockResolvedValue(null) } }));
 jest.mock('@/lib/api/dns-zones', () => ({ dnsZonesApi: { list: jest.fn().mockResolvedValue([]) } }));
 jest.mock('@/lib/api/dns-credentials', () => ({ dnsCredentialsApi: { list: jest.fn().mockResolvedValue([]) } }));
-import { domainsApi, projectsApi } from '@/lib/api';
+import { certificatesApi, domainsApi, projectsApi } from '@/lib/api';
 import {
+  HTTP3_MLDSA_REFUSAL,
   MLDSA_SWITCH_CUSTOM_SIGALGS,
   MLDSA_SWITCH_HELP,
   MLDSA_SWITCH_LABEL,
@@ -39,6 +41,9 @@ const updateSettings = domainsApi.updateSettings as jest.Mock;
 const getYamls = domainsApi.getYamls as jest.Mock;
 const getSettings = domainsApi.getSettings as jest.Mock;
 const getCapabilities = projectsApi.getCapabilities as jest.Mock;
+const getDomain = domainsApi.get as jest.Mock;
+const listTLSSecrets = domainsApi.listTLSSecrets as jest.Mock;
+const getCertificate = certificatesApi.get as jest.Mock;
 const scrollIntoView = jest.fn();
 
 beforeAll(() => {
@@ -56,6 +61,9 @@ beforeEach(() => {
   updateSettings.mockReset();
   getSettings.mockReset().mockResolvedValue(null);
   getCapabilities.mockReset().mockResolvedValue({});
+  getDomain.mockReset().mockResolvedValue({ id: 'd1', hostname: 'app.example.com' });
+  listTLSSecrets.mockReset().mockResolvedValue({ secrets: [], availableNamespaces: ['fastgateway-system'] });
+  getCertificate.mockReset();
   getYamls.mockReset().mockResolvedValue({ clientTrafficPolicyYaml: 'ctp: before-save' });
 });
 
@@ -260,5 +268,101 @@ describe('ML-DSA client certificates switch', () => {
     });
 
     expect(screen.getByText(MLDSA_SWITCH_TLS12_NOTE)).toBeInTheDocument();
+  });
+});
+
+describe('HTTP/3 with an ML-DSA server certificate', () => {
+  const certId = '0f8c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f';
+  const http3Checkbox = () => screen.getByRole('checkbox', { name: 'Enable HTTP/3 (QUIC)' });
+  const secretField = () => screen.getByLabelText('TLS Secret Name');
+
+  async function renderWith(domain: object, http3: boolean, keyAlgorithm = 'MLDSA') {
+    getDomain.mockResolvedValue({ id: 'd1', hostname: 'app.example.com', ...domain });
+    getSettings.mockResolvedValue({ settings: http3 ? { http3: { enabled: true } } : {} });
+    getCertificate.mockResolvedValue({ id: certId, keyAlgorithm });
+    await renderPage();
+    // Let the certificate fetch settle.
+    await act(async () => {});
+  }
+
+  it('warns under the HTTP/3 checkbox only while it is ticked', async () => {
+    await renderWith({ managedCertificateId: certId }, true);
+
+    expect(screen.getByText(HTTP3_MLDSA_REFUSAL)).toBeInTheDocument();
+    expect(getCertificate).toHaveBeenCalledWith('p1', certId);
+
+    fireEvent.click(http3Checkbox());
+    expect(screen.queryByText(HTTP3_MLDSA_REFUSAL)).not.toBeInTheDocument();
+
+    fireEvent.click(http3Checkbox());
+    expect(screen.getByText(HTTP3_MLDSA_REFUSAL)).toBeInTheDocument();
+    expect(getCertificate).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves the certificate from a cert-<uuid> TLS secret', async () => {
+    await renderWith({ tlsSecretName: `cert-${certId}` }, true);
+
+    expect(getCertificate).toHaveBeenCalledWith('p1', certId);
+    // Under the TLS Secret field and under the checkbox.
+    expect(screen.getAllByText(HTTP3_MLDSA_REFUSAL)).toHaveLength(2);
+    expect(getCertificate).toHaveBeenCalledTimes(1);
+  });
+
+  it('warns under the TLS Secret field when an ML-DSA certificate is typed and HTTP/3 is stored on', async () => {
+    await renderWith({ tlsSecretName: 'my-tls' }, true);
+    expect(getCertificate).not.toHaveBeenCalled();
+    // The stored value is what the server checks, not the unsaved checkbox.
+    fireEvent.click(http3Checkbox());
+
+    fireEvent.change(secretField(), { target: { value: `cert-${certId}` } });
+
+    expect(await screen.findByText(HTTP3_MLDSA_REFUSAL)).toBeInTheDocument();
+    expect(getCertificate).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not warn under the TLS Secret field while HTTP/3 is stored off', async () => {
+    await renderWith({ tlsSecretName: 'my-tls' }, false);
+
+    await act(async () => {
+      fireEvent.change(secretField(), { target: { value: `cert-${certId}` } });
+    });
+
+    expect(screen.queryByText(HTTP3_MLDSA_REFUSAL)).not.toBeInTheDocument();
+  });
+
+  it('follows the stored HTTP/3 value after a save that stays on the page', async () => {
+    updateSettings.mockResolvedValue({ warnings: ['w1'] });
+    await renderWith({ tlsSecretName: `cert-${certId}` }, true);
+    fireEvent.click(http3Checkbox());
+
+    await clickSave();
+
+    expect(screen.queryByText(HTTP3_MLDSA_REFUSAL)).not.toBeInTheDocument();
+  });
+
+  it('shows no warning and still saves when the certificate fetch fails', async () => {
+    getDomain.mockResolvedValue({ id: 'd1', hostname: 'app.example.com', managedCertificateId: certId });
+    getSettings.mockResolvedValue({ settings: { http3: { enabled: true } } });
+    getCertificate.mockRejectedValue(new Error('forbidden'));
+    updateSettings.mockResolvedValue({});
+    await renderPage();
+    await act(async () => {});
+
+    expect(screen.queryByText(HTTP3_MLDSA_REFUSAL)).not.toBeInTheDocument();
+    await clickSave();
+    expect(updateSettings.mock.calls[0][2].http3).toEqual({ enabled: true });
+  });
+
+  it('does not warn for an RSA certificate', async () => {
+    await renderWith({ managedCertificateId: certId }, true, 'RSA');
+
+    expect(getCertificate).toHaveBeenCalled();
+    expect(screen.queryByText(HTTP3_MLDSA_REFUSAL)).not.toBeInTheDocument();
+  });
+
+  it('requests no certificate when none is served', async () => {
+    await renderWith({}, true);
+
+    expect(getCertificate).not.toHaveBeenCalled();
   });
 });
