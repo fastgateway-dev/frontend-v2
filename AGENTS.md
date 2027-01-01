@@ -159,7 +159,7 @@ import { Button, Card, CardContent, Badge, Modal, Input, Select } from '@/compon
 - A request is sent only for the person who was signed in when it was made. If another tab signs in as someone else, the app reloads
 - `AuthGuard` component protects routes requiring authentication
 - On a page load, `checkAuth` refreshes the session. Only when there is none does it try the JWT of an access proxy, if that is turned on and the person did not sign out (`src/lib/utils/signed-out-flag.ts`). Never try that JWT after a 401 in the middle of work
-- Every request of that check has a time limit (`src/lib/utils/time-limit.ts`), so the login page never waits forever. Its form can be used while a slow check runs: a password sign-in stops the check first. Other API calls have no such limit
+- Every request of that check has a time limit (`src/lib/utils/time-limit.ts`), so the login page never waits forever. Its form can be used while a slow check runs: a password or OIDC sign-in stops the check first. Other API calls have no such limit
 - `unavailable` in the store means the session could not be checked. It may still be valid, so don't treat it as signed out
 - After a password sign-in or a sign-out, leave with `loadPage` (`src/lib/utils/load-page.ts`), so nothing of the earlier person stays in memory
 - A sign-out counts as done only when the server says so. Otherwise the login page warns that the person may still be signed in. The signed-out flag holds `1` or `failed`, and nothing else. While it is set, `checkAuth` takes up no session

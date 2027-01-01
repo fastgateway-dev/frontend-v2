@@ -9,8 +9,9 @@ import { Button, Input, Card, CardContent } from '@/components/ui';
 import { CheckingSignIn } from '@/components/features/sign-in-check';
 import { ssoApi } from '@/lib/api';
 import { loadPage } from '@/lib/utils/load-page';
-import { pathAfterSignIn } from '@/lib/utils/login-path';
+import { pathAfterSignIn, type PasswordRefusal } from '@/lib/utils/login-path';
 import { signOutState, type SignOutState } from '@/lib/utils/signed-out-flag';
+import type { SSOPublicConfig } from '@/types';
 
 interface LoginForm {
   username: string;
@@ -27,13 +28,25 @@ const FORM_DELAY_MS = 5_000;
 const USE_SSO_ERROR = 'please use SSO to log in';
 
 /** Why a password sign-in failed. Blames the password only when the server refused it. */
-const passwordSignInError = (error: unknown): string => {
+const passwordSignInError = (error: unknown, config: SSOPublicConfig | null): string => {
   const response = (error as { response?: { status?: number; data?: { error?: unknown } } } | null)?.response;
   if (response?.status !== 401) return "Can't sign you in right now. Try again.";
-  return response.data?.error === USE_SSO_ERROR
-    ? "Your account can't use a password here. Use single sign-on."
-    : 'Invalid username or password';
+  if (response.data?.error !== USE_SSO_ERROR) return 'Invalid username or password';
+  // Without OIDC there is no single sign-on button on this page.
+  return config && !config.enabled && config.proxyJwtEnabled
+    ? "Your account can't use a password here. Open FastGateway through the access proxy."
+    : "Your account can't use a password here. Use single sign-on.";
 };
+
+const PASSWORD_REFUSED: Record<PasswordRefusal, string> = {
+  account:
+    'Your account changed while the password was being changed, so the new password was not saved. Sign in again.',
+  // Makes no claim about the password: not every 401 comes from the change itself.
+  session: 'Your session ended while the password was being changed. Sign in again.',
+};
+
+const passwordRefusedText = (code: string | null | undefined): string | null =>
+  code && Object.hasOwn(PASSWORD_REFUSED, code) ? PASSWORD_REFUSED[code as PasswordRefusal] : null;
 
 const DID_NOT_SIGN_IN = "That didn't sign you in. Use another way below.";
 
@@ -82,8 +95,8 @@ function LoginContent() {
   const searchParams = useSearchParams();
   const { isAuthenticated, isLoading, unavailable, signInError, skippedProxyJwt, signInConfig, ...auth } =
     useAuthStore();
-  const { login, checkAuth, signInAgain, retrySignOut, loadSignInConfig } = auth;
-  const [error, setError] = useState<string | null>(null);
+  const { login, stopCheck, checkAuth, signInAgain, retrySignOut, loadSignInConfig } = auth;
+  const [passwordError, setPasswordError] = useState<unknown>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isTakingLong, setIsTakingLong] = useState(false);
   // Whether the person has signed out, read when the page opens and after all
@@ -97,10 +110,12 @@ function LoginContent() {
 
   const ssoError = searchParams?.get('error');
   const passwordChanged = searchParams?.get('passwordChanged') === '1';
+  const passwordRefused = passwordRefusedText(searchParams?.get('passwordRefused'));
+  const afterPasswordChange = passwordChanged || passwordRefused !== null;
   const nextPath = pathAfterSignIn(searchParams?.get('next'));
 
   // After a sign-out or a password change, nothing happens by itself.
-  const mayCheck = signOut === 'none' && !passwordChanged;
+  const mayCheck = signOut === 'none' && !afterPasswordChange;
   const mayLeave = mayCheck || asked === 'signIn';
 
   const { register, handleSubmit, formState: { errors } } = useForm<LoginForm>();
@@ -175,7 +190,7 @@ function LoginContent() {
   };
 
   const onSubmit = async (data: LoginForm) => {
-    setError(null);
+    setPasswordError(null);
     setIsSubmitting(true);
     // This takes the place of an attempt above the form that is still running.
     setAsked(null);
@@ -184,14 +199,17 @@ function LoginContent() {
       await login(data.username, data.password);
       loadPage(nextPath);
     } catch (err) {
-      setError(passwordSignInError(err));
+      setPasswordError(err);
       setIsSubmitting(false);
       loadMissingConfig();
     }
   };
 
-  const handleSSOLogin = () => {
-    window.location.href = ssoApi.getAuthorizeUrl();
+  const handleSSOLogin = async () => {
+    // As with a password, this takes the place of an attempt above the form.
+    setAsked(null);
+    await stopCheck();
+    loadPage(ssoApi.getAuthorizeUrl());
   };
 
   // The form doesn't have to wait for a slow check: a password stops it.
@@ -207,7 +225,7 @@ function LoginContent() {
   const offersSignInAgain =
     problem === null &&
     Boolean(signInConfig?.proxyJwtEnabled) &&
-    (signedOut || passwordChanged || asked !== null || skippedProxyJwt);
+    (signedOut || afterPasswordChange || asked !== null || skippedProxyJwt);
   const isSigningIn = isAsking && asked === 'signIn';
   const isSigningOut = isAsking && asked === 'signOut';
   const isBlocked = isAsking || isSubmitting;
@@ -234,6 +252,12 @@ function LoginContent() {
             {passwordChanged && (
               <div className="mb-4 p-3 bg-green-50 border border-green-200 rounded-lg text-green-700 text-sm">
                 Your password was changed. Sign in again with the new password.
+              </div>
+            )}
+
+            {passwordRefused && (
+              <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
+                {passwordRefused}
               </div>
             )}
 
@@ -292,12 +316,12 @@ function LoginContent() {
             )}
 
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-              {error && (
+              {passwordError !== null && (
                 <div
                   role="alert"
                   className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm"
                 >
-                  {error}
+                  {passwordSignInError(passwordError, signInConfig)}
                 </div>
               )}
 
@@ -352,7 +376,7 @@ function LoginContent() {
 
             {ssoError && (
               <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded text-red-700 text-sm">
-                SSO login failed: {decodeURIComponent(ssoError)}
+                SSO login failed: {ssoError}
               </div>
             )}
           </CardContent>

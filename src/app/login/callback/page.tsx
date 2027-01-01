@@ -15,7 +15,7 @@ function CallbackContent() {
     const errorParam = searchParams.get('error');
 
     if (errorParam) {
-      setError(decodeURIComponent(errorParam));
+      setError(errorParam);
       return;
     }
 

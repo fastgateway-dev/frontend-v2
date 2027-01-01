@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { TagInput } from '@/components/ui';
 import { signInApi } from '@/lib/api';
 import { confirmForceSso, lowerAscii } from '@/lib/utils/force-sso';
-import { fieldProblem, SAVE_UNCERTAIN, saveRefusal } from '@/lib/utils/settings-error';
+import { fieldProblem, SAVE_UNCERTAIN, saveRefusal, staleProblem } from '@/lib/utils/settings-error';
 import type { SignInPolicy, SignInPolicyView } from '@/types';
 import { CheckboxField, SectionForm, Warning, type SaveOutcome } from './SectionForm';
 
@@ -25,6 +25,16 @@ const toForm = ({ allowedDomains, allowedEmails, autoRegister, forceSSO }: SignI
   autoRegister,
   forceSSO,
 });
+
+const sameEntries = (a: string[], b: string[]): boolean =>
+  JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+
+/** Whether two policies have the same rules. The order of a list has no meaning. */
+const samePolicy = (a: SignInPolicy, b: SignInPolicy): boolean =>
+  a.autoRegister === b.autoRegister &&
+  a.forceSSO === b.forceSSO &&
+  sameEntries(a.allowedDomains, b.allowedDomains) &&
+  sameEntries(a.allowedEmails, b.allowedEmails);
 
 /** The allowed emails that can't pass the domain check. */
 const emailsOutside = ({ allowedDomains, allowedEmails }: SignInPolicy): string[] => {
@@ -49,6 +59,8 @@ export function PolicySection({ saved, onSaved, jwtEnabled }: PolicySectionProps
 
   const save = async (): Promise<SaveOutcome> => {
     setErrors({});
+    const stale = await staleProblem(signInApi.getPolicy, (stored) => samePolicy(stored, saved));
+    if (stale) return { error: stale };
     // The server drops blank entries and the space around the others.
     const allowedDomains = form.allowedDomains.map((d) => d.trim()).filter(Boolean);
     if (form.forceSSO && !(await confirmForceSso({ policy: { ...form, allowedDomains } }))) {
@@ -130,8 +142,8 @@ export function PolicySection({ saved, onSaved, jwtEnabled }: PolicySectionProps
       {cutsOff && (
         <Warning>
           After you save, people who came in through the proxy and no longer match these lists are signed out at their
-          next refresh, within about 15 minutes. That includes owners, and you if you came in that way. Sessions from
-          OIDC or a password are not affected by this.
+          next refresh, within about 15 minutes. That includes owners, and you if you came in that way. This note is
+          only about the two lists.
         </Warning>
       )}
     </SectionForm>

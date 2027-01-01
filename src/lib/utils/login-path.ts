@@ -23,5 +23,14 @@ export const loginPathFor = (path: string): string => {
   return next && next !== '/' && next !== START ? `/login?next=${encodeURIComponent(next)}` : '/login';
 };
 
+/**
+ * Why a password change ended in a sign-out instead: the account was changed
+ * meanwhile, or the session was over for another reason.
+ */
+export type PasswordRefusal = 'account' | 'session';
+
+/** The login page's address that says so. It takes a fixed code, so nobody can put a text of their own on the page. */
+export const passwordRefusedPath = (reason: PasswordRefusal): string => `/login?passwordRefused=${reason}`;
+
 /** Where to go after a sign-in, from the login page's `next` parameter. */
 export const pathAfterSignIn = (next: string | null | undefined): string => appPath(next) ?? START;

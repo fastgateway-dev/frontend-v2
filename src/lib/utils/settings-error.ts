@@ -2,6 +2,24 @@
 export const SAVE_UNCERTAIN =
   'The server did not answer as expected, so your changes may not be saved. Try again.';
 
+/**
+ * Reads what is stored before a save that replaces it, so that a page opened a
+ * while ago doesn't undo a later change, such as a new allowlist. Returns why
+ * nothing may be saved, or undefined when the page is up to date. A change made
+ * between this read and the save is not seen.
+ */
+export async function staleProblem<T>(
+  read: () => Promise<T>,
+  isUpToDate: (stored: T) => boolean
+): Promise<string | undefined> {
+  try {
+    if (isUpToDate(await read())) return undefined;
+    return 'Nothing was saved, because these settings changed since you opened this page. Reload the page to see them, then make your changes again.';
+  } catch {
+    return 'Nothing was saved, because the stored settings could not be read. Try again.';
+  }
+}
+
 /** The server's own text for a failed request, or undefined when it gave none. */
 export function serverError(error: unknown): string | undefined {
   const text = (error as { response?: { data?: { error?: unknown } | null } } | null)?.response?.data?.error;

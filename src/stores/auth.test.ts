@@ -433,7 +433,9 @@ describe('signInAgain', () => {
     ['the config is unavailable', () => getSignInConfig.mockRejectedValue(new Error('offline')), false],
     ['there is no usable JWT', () => exchange.mockResolvedValue({ status: 'signed_out' }), false],
     ['the person is refused', () => exchange.mockResolvedValue({ status: 'denied', reason: 'no' }), false],
-    ['the exchange is unavailable', () => exchange.mockResolvedValue({ status: 'unavailable' }), true],
+    ['the exchange gets no answer', () => exchange.mockResolvedValue({ status: 'unavailable' }), true],
+    ['the exchange gets an error answer', () =>
+      exchange.mockResolvedValue({ status: 'unavailable', madeNoSession: true }), false],
     ['the user cannot be loaded', () => {
       exchange.mockImplementation(gives('ana'));
       api.getCurrentUser.mockRejectedValue({ response: { status: 503 } });
@@ -589,6 +591,20 @@ it('an automatic exchange without an answer leaves a doubt when another tab sign
   await store().checkAuth();
 
   expect(flag()).toBe('failed');
+});
+
+// Such as a 503: this browser got no session, so the other tab's word stands.
+it.each(['1', 'failed', null])('an automatic exchange with an error answer leaves the flag of another tab (%s)', async (value) => {
+  refresh.mockResolvedValue({ status: 'signed_out' });
+  exchange.mockImplementation(async () => {
+    if (value) setFlag(value);
+    return { status: 'unavailable', madeNoSession: true };
+  });
+
+  await store().checkAuth();
+
+  expect(flag()).toBe(value);
+  expect(store()).toMatchObject({ signInError: "Can't check your sign-in", isAuthenticated: false });
 });
 
 it('undoing an automatic exchange leaves what other tabs did meanwhile', async () => {

@@ -30,6 +30,17 @@ export const providerName = (provider: JwtProvider, index: number): string =>
 export const sameProvider = (a: JwtProvider, b: JwtProvider): boolean =>
   PROVIDER_FIELDS.every((field) => a[field] === b[field]);
 
+/**
+ * Whether both look for the same token and check it in the same way. They must
+ * have the same issuer. The server ignores the case of a header name, and reads
+ * an empty email claim as "email".
+ */
+export const sameToken = (a: JwtProvider, b: JwtProvider): boolean =>
+  a.header.toLowerCase() === b.header.toLowerCase() &&
+  a.audience === b.audience &&
+  a.jwksUrl === b.jwksUrl &&
+  (a.emailClaim || 'email') === (b.emailClaim || 'email');
+
 function headerProblem(header: string): string | undefined {
   if (!/^[\w!#$%&'*+\-.^`|~]+$/.test(header)) return 'This is not a valid header name.';
   if (/^(authorization|cookie)$/i.test(header)) {

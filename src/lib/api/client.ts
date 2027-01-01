@@ -118,13 +118,14 @@ export const watchSession = (): (() => boolean) => {
 /**
  * The outcome of asking the backend for a session. `unavailable` means it
  * could not be checked right now: the session may still be valid, so it must
- * not be treated as signed out.
+ * not be treated as signed out. With `madeNoSession`, a sign-in got an error
+ * for an answer, so it is known to have left no session in this browser.
  */
 export type SessionResult =
   | { status: 'ok'; accessToken: string }
   | { status: 'signed_out' }
   | { status: 'denied'; reason: string }
-  | { status: 'unavailable' };
+  | { status: 'unavailable'; madeNoSession?: true };
 
 const SESSION_UNAVAILABLE: SessionResult = { status: 'unavailable' };
 
@@ -283,7 +284,7 @@ export const exchangeProxyJwt = shareInFlight((signal) =>
       if (status === 403) {
         return { status: 'denied', reason: errorText(body) ?? 'You are not allowed to sign in.' };
       }
-      return SESSION_UNAVAILABLE;
+      return { status: 'unavailable', madeNoSession: true };
     },
     signal
   )
@@ -316,7 +317,7 @@ const requestSignOut = async (signal: AbortSignal): Promise<SignOutResult> => {
     // The token was refused, but the refresh cookie may still be good.
     if (status !== 401 && status !== 403) return 'failed';
   }
-  const session = await refreshSession();
+  const session = await refreshSession(signal);
   // Once given up, the session there is now may be a later sign-in.
   if (signal.aborted) return 'failed';
   if (session.status === 'signed_out') return 'no_session';
@@ -391,8 +392,12 @@ const NO_TOKEN_PATHS = ['/auth/login', '/auth/refresh', '/auth/proxy-jwt', '/aut
  */
 export type SignInCheckConfig = AxiosRequestConfig & { _limitsRefresh?: boolean };
 
+/** A request that gives its own address of the login page, for when its 401 turns out to end the session. */
+export type LoginPathConfig = AxiosRequestConfig & { _loginPath?: (refusal: AxiosError) => string };
+
 type OwnedRequestConfig = InternalAxiosRequestConfig &
-  Pick<SignInCheckConfig, '_limitsRefresh'> & { _owner?: Owner; _retry?: boolean };
+  Pick<SignInCheckConfig, '_limitsRefresh'> &
+  Pick<LoginPathConfig, '_loginPath'> & { _owner?: Owner; _retry?: boolean };
 
 // `synchronous` runs this inside the caller's own call, so the request is
 // bound to the person, and given their token, before anything can change. It
@@ -443,7 +448,7 @@ apiClient.interceptors.response.use(
       // When the session can't be checked it may still be valid, so the
       // request fails but the page stays.
       if (session.status === 'signed_out') {
-        leaveFor('/login');
+        leaveFor(request._loginPath?.(error) ?? '/login');
       }
     }
 

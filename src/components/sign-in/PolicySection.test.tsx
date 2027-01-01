@@ -107,6 +107,15 @@ describe('the note that people who came in through the proxy are signed out', ()
     expect(note()).not.toBeInTheDocument();
   });
 
+  // Force SSO can end those too, for example when its domains change.
+  test('claims nothing about sessions from OIDC or a password', async () => {
+    const { user } = setup({ forceSSO: true }, { jwt: true });
+    await user.type(screen.getByLabelText('Allowed domains'), 'example.org{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Remove example.com' }));
+    expect(note()).toHaveTextContent('This note is only about the two lists.');
+    expect(note()).not.toHaveTextContent(/OIDC|password|not affected/);
+  });
+
   test('when the first entry ends "everyone"', async () => {
     const { user } = setup({}, { jwt: true });
     await user.type(screen.getByLabelText('Allowed emails'), 'ana@example.com{Enter}');
@@ -220,10 +229,77 @@ describe('Force SSO', () => {
   });
 
   test('goes by what is stored now, not by what the page loaded', async () => {
-    const { user } = setup({ forceSSO: true }, { oidc: true });
-    getPolicy.mockResolvedValue({ ...saved, forceSSO: false }); // another owner turned it off
+    const { user } = setup({}, { jwt: false });
+    (signInApi.getJwt as jest.Mock).mockResolvedValue({ enabled: true, providers: [] }); // another owner turned it on
+    await user.click(screen.getByLabelText('Force SSO'));
     await user.click(save());
     await waitFor(() => expect(confirm).toHaveBeenCalled());
+  });
+});
+
+describe('when the stored policy is not what the page shows', () => {
+  const stored = { ...saved, allowedDomains: ['example.com', 'example.org'], allowedEmails: ['ana@example.com', 'bo@example.com'] };
+
+  test.each<[string, Partial<SignInPolicyView>]>([
+    ['a domain was added', { allowedDomains: ['example.com', 'example.org', 'example.net'] }],
+    ['a domain was removed', { allowedDomains: ['example.com'] }],
+    ['an email was replaced', { allowedEmails: ['ana@example.com', 'cy@example.com'] }],
+    ['Auto-register was turned off', { autoRegister: false }],
+    ['Force SSO was turned on', { forceSSO: true }],
+  ])('saves and asks nothing, says so and keeps the edits: %s', async (_, change) => {
+    const { user, onSaved } = setup(stored, { jwt: true });
+    getPolicy.mockResolvedValue({ ...stored, ...change });
+    await user.click(screen.getByLabelText('Force SSO'));
+    await user.type(screen.getByLabelText('Allowed domains'), 'mine.example.com{Enter}');
+    await user.click(save());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Nothing was saved.*changed since you opened this page.*Reload/);
+    expect(updatePolicy).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByText('mine.example.com')).toBeInTheDocument();
+    expect(screen.getByLabelText('Force SSO')).toBeChecked();
+  });
+
+  test('saves when only the order differs, or whether an owner has a password', async () => {
+    const { user } = setup(stored);
+    getPolicy.mockResolvedValue({
+      ...stored,
+      allowedDomains: ['example.org', 'example.com'],
+      allowedEmails: ['bo@example.com', 'ana@example.com'],
+      hasPasswordOwner: false,
+    });
+    await user.click(save());
+    expect(await screen.findByText('Saved.')).toBeInTheDocument();
+  });
+
+  test('a second save compares with what the first one stored', async () => {
+    const { user } = setup();
+    updatePolicy.mockImplementation(async (policy) => {
+      const now = { ...policy, hasPasswordOwner: true };
+      getPolicy.mockResolvedValue(now);
+      return now;
+    });
+    for (const email of ['ana@example.com', 'bo@example.com']) {
+      await user.type(screen.getByLabelText('Allowed emails'), `${email}{Enter}`);
+      await user.click(save());
+      await screen.findByText('Saved.');
+    }
+    expect(updatePolicy).toHaveBeenCalledTimes(2);
+  });
+
+  test('saves nothing when it can not be read, and says so', async () => {
+    const { user } = setup({}, { jwt: true });
+    getPolicy.mockRejectedValue({ response: { status: 500, data: { error: 'no' } } });
+    await user.click(screen.getByLabelText('Force SSO'));
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Nothing was saved.*could not be read/);
+    expect(updatePolicy).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+
+    getPolicy.mockResolvedValue(saved);
+    await user.click(save());
+    await waitFor(() => expect(updatePolicy).toHaveBeenCalledTimes(1));
   });
 });
 

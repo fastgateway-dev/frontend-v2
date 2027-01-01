@@ -1,7 +1,10 @@
 import type { InternalAxiosRequestConfig } from 'axios';
-import { AxiosError } from 'axios';
+import axios, { AxiosError } from 'axios';
+import { loadPage } from '@/lib/utils/load-page';
 import { authApi } from './auth';
-import apiClient, { clearTokens, getAccessToken, setAccessToken } from './client';
+import apiClient, { clearTokens, endSession, getAccessToken, setAccessToken } from './client';
+
+jest.mock('@/lib/utils/load-page', () => ({ loadPage: jest.fn() }));
 
 const tokenOf = (userId: string, n: number) =>
   ['header', Buffer.from(JSON.stringify({ userId, n })).toString('base64url'), 'signature'].join('.');
@@ -78,6 +81,47 @@ describe('authApi.changePassword', () => {
     });
 
     expect(getAccessToken()).toBe(before);
+  });
+
+  describe('refused with a 401 after which there is no session', () => {
+    const ACCOUNT_CHANGED = 'your account changed while the password was being changed; sign in again';
+    const refused = { response: { status: 401 } };
+    let post: jest.SpyInstance;
+    beforeEach(() => {
+      (loadPage as jest.Mock).mockClear();
+      post = jest.spyOn(axios, 'post').mockRejectedValue(
+        new AxiosError('fail', '401', undefined, null, { status: 401, data: {} } as never)
+      );
+    });
+    afterEach(() => post.mockRestore());
+
+    it.each([
+      [ACCOUNT_CHANGED, 'account'],
+      ['the proxy no longer confirms this sign-in', 'session'],
+      ['Invalid token', 'session'],
+      [undefined, 'session'],
+    ])('leaves for the login page with a fixed code for the reason (%s: %s)', async (error, code) => {
+      answer(401, { error });
+
+      await expect(authApi.changePassword(input)).rejects.toMatchObject(refused);
+
+      expect((loadPage as jest.Mock).mock.calls).toEqual([[`/login?passwordRefused=${code}`]]);
+    });
+
+    it('leaves the navigation to a sign-out that is running', async () => {
+      post.mockImplementation((url: string) =>
+        url.endsWith('/logout')
+          ? new Promise((resolve) => setTimeout(() => resolve({ status: 204 }), 50))
+          : Promise.reject(new AxiosError('fail', '401', undefined, null, { status: 401, data: {} } as never))
+      );
+      answer(401, { error: ACCOUNT_CHANGED });
+      const ended = endSession();
+
+      await expect(authApi.changePassword(input)).rejects.toMatchObject(refused);
+
+      await expect(ended).resolves.toBe('ended');
+      expect(loadPage).not.toHaveBeenCalled();
+    });
   });
 
   describe('answered after the session changed', () => {
