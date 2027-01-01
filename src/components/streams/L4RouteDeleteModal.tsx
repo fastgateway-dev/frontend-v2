@@ -76,7 +76,11 @@ export function L4RouteDeleteModal({ isOpen, onClose, onDeleted, projectId, stre
         ) : preview ? (
           <L4ManifestDiff
             routeKind={l4RouteKind(protocol)}
-            current={{ route: preview.currentYaml, btp: preview.currentBackendTrafficPolicyYaml }}
+            current={{
+              route: preview.currentYaml,
+              btp: preview.currentBackendTrafficPolicyYaml,
+              sp: preview.currentSecurityPolicyYaml,
+            }}
           />
         ) : (
           <p className="text-sm text-gray-500">Loading preview…</p>

@@ -1,12 +1,15 @@
 'use client';
 
 import { useState } from 'react';
+import { EG110GateNote } from '@/components/features/eg110-gate-note';
+import { gatedControl, type FeatureGate } from '@/lib/utils/eg110-gates';
 import type { WafPolicyConfig } from '@/types';
 
 interface WafPolicyFormProps {
   value?: WafPolicyConfig;
   onChange: (value: WafPolicyConfig | undefined) => void;
   disabled?: boolean;
+  vmSharingGate: FeatureGate;
 }
 
 const PARANOIA_LEVELS = [
@@ -23,12 +26,14 @@ const DEFAULT_WAF_CONFIG: WafPolicyConfig = {
   paranoiaLevel: 1,
 };
 
-export default function WafPolicyForm({ value, onChange, disabled }: WafPolicyFormProps) {
+export default function WafPolicyForm({ value, onChange, disabled, vmSharingGate }: WafPolicyFormProps) {
   const [showCustomDirectives, setShowCustomDirectives] = useState(
     value?.customDirectives && value.customDirectives.length > 0
   );
 
   const isEnabled = !!value;
+  const sharesVM = value?.vmSharingScope === 'Namespace';
+  const vmSharingControl = gatedControl(vmSharingGate, sharesVM);
 
   const handleToggle = (enabled: boolean) => {
     if (enabled) {
@@ -64,6 +69,13 @@ export default function WafPolicyForm({ value, onChange, disabled }: WafPolicyFo
       .map(s => s.trim())
       .filter(s => s !== '');
     onChange({ ...value, customDirectives: directives.length > 0 ? directives : undefined });
+  };
+
+  const handleVMSharingChange = (shared: boolean) => {
+    if (!value) return;
+    const rest = { ...value };
+    delete rest.vmSharingScope;
+    onChange(shared ? { ...rest, vmSharingScope: 'Namespace' } : rest);
   };
 
   return (
@@ -200,6 +212,26 @@ export default function WafPolicyForm({ value, onChange, disabled }: WafPolicyFo
             <p className="text-xs text-gray-500 mt-1">
               Comma-separated list of rule IDs to disable (useful for reducing false positives)
             </p>
+          </div>
+
+          {/* Wasm VM sharing */}
+          <div className="space-y-1">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={sharesVM}
+                onChange={(e) => handleVMSharingChange(e.target.checked)}
+                disabled={disabled || vmSharingControl === 'disabled'}
+                className="h-4 w-4 text-primary-600 rounded border-gray-300"
+              />
+              <span className="text-sm font-medium text-gray-700">Share one WAF VM with other routes</span>
+            </label>
+            <p className="text-xs text-gray-500">
+              Uses less memory when many routes have the WAF on. Applies to WAF routes in the same Kubernetes
+              namespace that also turn this on. Each route keeps its own rules, but if the shared VM crashes, all of
+              these routes fail.
+            </p>
+            <EG110GateNote gate={vmSharingGate} />
           </div>
 
           {/* Custom Directives */}

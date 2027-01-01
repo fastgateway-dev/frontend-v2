@@ -8,10 +8,11 @@ import {
   Button, Card, CardContent, Input, Select,
   Tabs, TabsList, TabsTrigger, TabsContent,
   Accordion, AccordionItem, AccordionTrigger, AccordionContent,
-  Badge, Modal, InfoTooltip
+  Badge, Modal, InfoTooltip,
+  Checkbox
 } from '@/components/ui';
 import { domainsApi, routesApi, kubernetesApi, projectNamespacesApi, clientAttachmentsApi, clientsApi } from '@/lib/api';
-import type { Domain, Route, K8sNamespace, K8sService, PathMatch, HeaderValue, RouteConfig, RouteType, SecurityPolicyInput, BackendTrafficPolicyInput, CompressionType, ClientRouteAttachment, AttachmentStatus, Client, RetryConfig, RetryOn, PerRetryPolicy, BackOffPolicy, LoadBalancerType, ConsistentHashType, CircuitBreakerConfig, HealthCheckConfig, ActiveHealthCheckConfig, TCPActiveHealthCheckConfig, PassiveHealthCheckConfig, FaultInjectionConfig, FaultInjectionDelayConfig, FaultInjectionAbortConfig, SecurityMode, RateLimitConfig, ProjectCapabilities, RequestBufferConfig, ResponseOverrideRule, LuaExtensionConfig, WasmExtensionConfig, ExtProcExtensionConfig, EnvoyExtensionPolicyConfig, WafPolicyConfig, BTPTimeoutConfig, RouteMatch } from '@/types';
+import type { Domain, Route, K8sNamespace, K8sService, PathMatch, HeaderValue, RouteConfig, RouteType, SecurityPolicyInput, BackendTrafficPolicyInput, CompressionType, ClientRouteAttachment, AttachmentStatus, Client, RetryConfig, RetryOn, PerRetryPolicy, BackOffPolicy, LoadBalancerType, ConsistentHashType, CircuitBreakerConfig, HealthCheckHTTPProtocol, FaultInjectionConfig, FaultInjectionDelayConfig, FaultInjectionAbortConfig, SecurityMode, RateLimitConfig, ProjectCapabilities, RequestBufferConfig, ResponseOverrideRule, LuaExtensionConfig, WasmExtensionConfig, ExtProcExtensionConfig, EnvoyExtensionPolicyConfig, WafPolicyConfig, BTPTimeoutConfig, RouteMatch } from '@/types';
 import { projectsApi } from '@/lib/api';
 import RateLimitForm from '@/components/RateLimitForm';
 import RequestBufferForm from '@/components/RequestBufferForm';
@@ -21,6 +22,10 @@ import WasmExtensionForm from '@/components/WasmExtensionForm';
 import ExtProcExtensionForm from '@/components/ExtProcExtensionForm';
 import WafPolicyForm from '@/components/WafPolicyForm';
 import { useForm } from 'react-hook-form';
+import { featureGate, gatedControl } from '@/lib/utils/eg110-gates';
+import { EG110GateNote } from '@/components/features/eg110-gate-note';
+import { buildHealthCheck, validateHealthCheckHostname } from '@/lib/utils/route-health-check';
+import { buildCORS as buildCORSConfig, parseLines, validateOriginRegexes } from '@/lib/utils/route-cors';
 import { YamlDiffViewer } from '@/components/features/yaml-diff-viewer';
 import { AIReviewCard } from '@/components/features/ai-review-card';
 import { LabelsEditor } from '@/components/ui/labels-editor';
@@ -163,6 +168,7 @@ export default function EditRoutePage() {
   // CORS state
   const [corsEnabled, setCorsEnabled] = useState(false);
   const [corsAllowOrigins, setCorsAllowOrigins] = useState<string[]>([]);
+  const [corsRegexText, setCorsRegexText] = useState(''); // raw textarea text, one regex per line
   const [corsAllowMethods, setCorsAllowMethods] = useState<string[]>([]);
   const [corsAllowHeaders, setCorsAllowHeaders] = useState<string[]>([]);
   const [corsExposeHeaders, setCorsExposeHeaders] = useState<string[]>([]);
@@ -274,6 +280,9 @@ export default function EditRoutePage() {
   const [hcTcpSendText, setHcTcpSendText] = useState('');
   const [hcTcpReceiveText, setHcTcpReceiveText] = useState('');
   const [hcGrpcService, setHcGrpcService] = useState('');
+  const [hcHttpProtocol, setHcHttpProtocol] = useState<'' | HealthCheckHTTPProtocol>('');
+  const [hcGrpcHostname, setHcGrpcHostname] = useState('');
+  const [hcDisableConnectionReuse, setHcDisableConnectionReuse] = useState(false);
   const [hcPassiveEnabled, setHcPassiveEnabled] = useState(false);
   const [hcPassiveConsecutiveGatewayErrors, setHcPassiveConsecutiveGatewayErrors] = useState('');
   const [hcPassiveConsecutive5xxErrors, setHcPassiveConsecutive5xxErrors] = useState('');
@@ -297,6 +306,15 @@ export default function EditRoutePage() {
   const [rateLimit, setRateLimit] = useState<RateLimitConfig | undefined>(undefined);
   const [capabilities, setCapabilities] = useState<ProjectCapabilities | null>(null);
   const [capabilitiesError, setCapabilitiesError] = useState(false);
+  const hcGate = featureGate(capabilities, 'healthCheckOptions', capabilitiesError);
+  const hcProtocolControl = gatedControl(hcGate, hcHttpProtocol !== '');
+  const hcHostnameControl = gatedControl(hcGate, hcGrpcHostname !== '');
+  const hcConnectionReuseControl = gatedControl(hcGate, hcDisableConnectionReuse);
+  const corsRegexGate = featureGate(capabilities, 'corsOriginRegex', capabilitiesError);
+  const wafVMSharingGate = featureGate(capabilities, 'wasmVMSharing', capabilitiesError);
+  const corsRegexControl = gatedControl(corsRegexGate, corsRegexText.trim() !== '');
+  const corsRegexError = validateOriginRegexes(parseLines(corsRegexText));
+  const hcHostnameError = validateHealthCheckHostname(hcGrpcHostname.trim());
 
   // Request Buffer state
   const [requestBuffer, setRequestBuffer] = useState<RequestBufferConfig | undefined>(undefined);
@@ -645,6 +663,7 @@ export default function EditRoutePage() {
       if (cors) {
         setCorsEnabled(true);
         if (cors.allowOrigins) setCorsAllowOrigins(cors.allowOrigins);
+        if (cors.allowOriginRegexes) setCorsRegexText(cors.allowOriginRegexes.join('\n'));
         if (cors.allowMethods) setCorsAllowMethods(cors.allowMethods);
         if (cors.allowHeaders) setCorsAllowHeaders(cors.allowHeaders);
         if (cors.exposeHeaders) setCorsExposeHeaders(cors.exposeHeaders);
@@ -791,10 +810,12 @@ export default function EditRoutePage() {
           if (hc.active.interval) setHcActiveInterval(hc.active.interval);
           if (hc.active.unhealthyThreshold != null) setHcActiveUnhealthyThreshold(String(hc.active.unhealthyThreshold));
           if (hc.active.healthyThreshold != null) setHcActiveHealthyThreshold(String(hc.active.healthyThreshold));
+          setHcDisableConnectionReuse(hc.active.disableConnectionReuse === true);
 
           if (hc.active.http) {
             setHcHttpPath(hc.active.http.path);
             if (hc.active.http.method) setHcHttpMethod(hc.active.http.method);
+            setHcHttpProtocol(hc.active.http.protocol ?? '');
             if (hc.active.http.expectedStatuses) setHcHttpExpectedStatuses(hc.active.http.expectedStatuses);
           }
           if (hc.active.tcp) {
@@ -803,6 +824,7 @@ export default function EditRoutePage() {
           }
           if (hc.active.grpc) {
             if (hc.active.grpc.service) setHcGrpcService(hc.active.grpc.service);
+            setHcGrpcHostname(hc.active.grpc.hostname ?? '');
           }
         }
 
@@ -1130,17 +1152,17 @@ export default function EditRoutePage() {
   };
 
   // Build CORS object
-  const buildCORS = () => {
-    if (!corsEnabled) return undefined;
-    const cors: any = {};
-    if (corsAllowOrigins.length > 0) cors.allowOrigins = corsAllowOrigins;
-    if (corsAllowMethods.length > 0) cors.allowMethods = corsAllowMethods;
-    if (corsAllowHeaders.length > 0) cors.allowHeaders = corsAllowHeaders;
-    if (corsExposeHeaders.length > 0) cors.exposeHeaders = corsExposeHeaders;
-    if (corsMaxAge) cors.maxAge = parseInt(corsMaxAge, 10);
-    if (corsAllowCredentials) cors.allowCredentials = true;
-    return Object.keys(cors).length > 0 ? cors : undefined;
-  };
+  const buildCORS = () =>
+    buildCORSConfig({
+      enabled: corsEnabled,
+      allowOrigins: corsAllowOrigins,
+      allowOriginRegexes: parseLines(corsRegexText),
+      allowMethods: corsAllowMethods,
+      allowHeaders: corsAllowHeaders,
+      exposeHeaders: corsExposeHeaders,
+      maxAge: corsMaxAge,
+      allowCredentials: corsAllowCredentials,
+    });
 
   // Build compression array
   const buildCompression = () => {
@@ -1463,45 +1485,6 @@ export default function EditRoutePage() {
     return Object.keys(cb).length > 0 ? cb : undefined;
   };
 
-  const buildHealthCheck = (): HealthCheckConfig | undefined => {
-    if (!hcEnabled) return undefined;
-    const hc: HealthCheckConfig = {};
-
-    if (hcActiveEnabled) {
-      const active: ActiveHealthCheckConfig = { type: hcActiveType };
-      if (hcActiveTimeout) active.timeout = hcActiveTimeout;
-      if (hcActiveInterval) active.interval = hcActiveInterval;
-      if (hcActiveUnhealthyThreshold) active.unhealthyThreshold = parseInt(hcActiveUnhealthyThreshold, 10);
-      if (hcActiveHealthyThreshold) active.healthyThreshold = parseInt(hcActiveHealthyThreshold, 10);
-
-      if (hcActiveType === 'HTTP') {
-        active.http = { path: hcHttpPath || '/healthz' };
-        if (hcHttpMethod && hcHttpMethod !== 'GET') active.http.method = hcHttpMethod;
-        if (hcHttpExpectedStatuses.length > 0) active.http.expectedStatuses = hcHttpExpectedStatuses;
-      } else if (hcActiveType === 'TCP') {
-        const tcp: TCPActiveHealthCheckConfig = {};
-        if (hcTcpSendText) tcp.send = { type: 'Text', text: hcTcpSendText };
-        if (hcTcpReceiveText) tcp.receive = { type: 'Text', text: hcTcpReceiveText };
-        active.tcp = tcp;
-      } else if (hcActiveType === 'GRPC') {
-        active.grpc = hcGrpcService ? { service: hcGrpcService } : {};
-      }
-      hc.active = active;
-    }
-
-    if (hcPassiveEnabled) {
-      const passive: PassiveHealthCheckConfig = {};
-      if (hcPassiveConsecutiveGatewayErrors) passive.consecutiveGatewayErrors = parseInt(hcPassiveConsecutiveGatewayErrors, 10);
-      if (hcPassiveConsecutive5xxErrors) passive.consecutive5xxErrors = parseInt(hcPassiveConsecutive5xxErrors, 10);
-      if (hcPassiveInterval) passive.interval = hcPassiveInterval;
-      if (hcPassiveBaseEjectionTime) passive.baseEjectionTime = hcPassiveBaseEjectionTime;
-      if (Object.keys(passive).length > 0) hc.passive = passive;
-    }
-
-    if (hcPanicThreshold) hc.panicThreshold = parseInt(hcPanicThreshold, 10);
-    return Object.keys(hc).length > 0 ? hc : undefined;
-  };
-
   const buildFaultInjection = (): FaultInjectionConfig | undefined => {
     if (!fiEnabled) return undefined;
     const fi: FaultInjectionConfig = {};
@@ -1533,7 +1516,30 @@ export default function EditRoutePage() {
     const retry = buildRetry();
     const loadBalancer = buildLoadBalancer();
     const circuitBreaker = buildCircuitBreaker();
-    const healthCheck = buildHealthCheck();
+    const healthCheck = buildHealthCheck({
+      enabled: hcEnabled,
+      activeEnabled: hcActiveEnabled,
+      activeType: hcActiveType,
+      timeout: hcActiveTimeout,
+      interval: hcActiveInterval,
+      unhealthyThreshold: hcActiveUnhealthyThreshold,
+      healthyThreshold: hcActiveHealthyThreshold,
+      httpPath: hcHttpPath,
+      httpMethod: hcHttpMethod,
+      httpExpectedStatuses: hcHttpExpectedStatuses,
+      httpProtocol: hcHttpProtocol,
+      tcpSendText: hcTcpSendText,
+      tcpReceiveText: hcTcpReceiveText,
+      grpcService: hcGrpcService,
+      grpcHostname: hcGrpcHostname,
+      disableConnectionReuse: hcDisableConnectionReuse,
+      passiveEnabled: hcPassiveEnabled,
+      passiveConsecutiveGatewayErrors: hcPassiveConsecutiveGatewayErrors,
+      passiveConsecutive5xxErrors: hcPassiveConsecutive5xxErrors,
+      passiveInterval: hcPassiveInterval,
+      passiveBaseEjectionTime: hcPassiveBaseEjectionTime,
+      panicThreshold: hcPanicThreshold,
+    });
     const faultInjection = buildFaultInjection();
 
     const timeout = btpTimeoutEnabled ? (() => {
@@ -3084,6 +3090,21 @@ export default function EditRoutePage() {
                                           />
                                         </div>
                                         <div>
+                                          <Select
+                                            label="Protocol"
+                                            value={hcHttpProtocol}
+                                            onChange={(e) => setHcHttpProtocol(e.target.value as '' | HealthCheckHTTPProtocol)}
+                                            disabled={hcProtocolControl === 'disabled'}
+                                            options={[
+                                              { value: '', label: 'Default' },
+                                              { value: 'Auto', label: 'Auto' },
+                                              { value: 'HTTP1', label: 'HTTP1' },
+                                              { value: 'HTTP2', label: 'HTTP2' },
+                                            ].filter((o) => hcProtocolControl !== 'clear-only' || o.value === '' || o.value === hcHttpProtocol)}
+                                          />
+                                          <p className="mt-1 text-xs text-gray-500">Envoy Gateway 1.10 uses the backend&apos;s protocol (HTTP/2 for gRPC and h2c backends). Choose HTTP1 to keep HTTP/1 health checks.</p>
+                                        </div>
+                                        <div>
                                           <label className="block text-sm font-medium mb-1">Expected Status Codes</label>
                                           <div className="flex flex-wrap gap-2 mb-2">
                                             {hcHttpExpectedStatuses.map((code, idx) => (
@@ -3169,8 +3190,40 @@ export default function EditRoutePage() {
                                             onChange={(e) => setHcGrpcService(e.target.value)}
                                           />
                                         </div>
+                                        <div>
+                                          <label className="block text-sm font-medium mb-1">Hostname</label>
+                                          <div className="flex gap-2">
+                                            <Input
+                                              placeholder="Optional, e.g. health.internal"
+                                              value={hcGrpcHostname}
+                                              onChange={(e) => setHcGrpcHostname(e.target.value)}
+                                              disabled={hcHostnameControl === 'disabled'}
+                                              readOnly={hcHostnameControl === 'clear-only'}
+                                              className="read-only:bg-gray-100"
+                                            />
+                                            {hcHostnameControl === 'clear-only' && (
+                                              <Button type="button" variant="secondary" size="sm" onClick={() => setHcGrpcHostname('')}>
+                                                Clear
+                                              </Button>
+                                            )}
+                                          </div>
+                                          {hcHostnameError && <p className="mt-1 text-xs text-red-600">{hcHostnameError}</p>}
+                                        </div>
                                       </div>
                                     )}
+
+                                    <div className="space-y-2 border-t pt-4">
+                                      <label className="flex items-center gap-2 cursor-pointer">
+                                        <Checkbox
+                                          checked={hcDisableConnectionReuse}
+                                          onChange={(e) => setHcDisableConnectionReuse(e.target.checked)}
+                                          disabled={hcConnectionReuseControl === 'disabled'}
+                                        />
+                                        <span className="text-sm font-medium">Disable connection reuse</span>
+                                      </label>
+                                      <p className="text-xs text-gray-500">Open a new connection for each health check instead of reusing one.</p>
+                                      <EG110GateNote gate={hcGate} />
+                                    </div>
                                   </div>
                                 )}
                               </div>
@@ -4782,6 +4835,29 @@ export default function EditRoutePage() {
                             </div>
 
                             <div>
+                              <label htmlFor="corsOriginRegexes" className="block text-sm font-medium text-gray-700 mb-1">
+                                Allowed origin regexes
+                              </label>
+                              <textarea
+                                id="corsOriginRegexes"
+                                rows={3}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm font-mono disabled:bg-gray-100 read-only:bg-gray-100"
+                                placeholder={'One RE2 regex per line, e.g. ^https://.*\\.example\\.com$'}
+                                value={corsRegexText}
+                                onChange={(e) => setCorsRegexText(e.target.value)}
+                                disabled={corsRegexControl === 'disabled'}
+                                readOnly={corsRegexControl === 'clear-only'}
+                              />
+                              {corsRegexControl === 'clear-only' && (
+                                <Button type="button" variant="secondary" size="sm" className="mt-1" onClick={() => setCorsRegexText('')}>
+                                  Clear
+                                </Button>
+                              )}
+                              <EG110GateNote gate={corsRegexGate} />
+                              {corsRegexError && <p className="text-xs text-red-600">{corsRegexError}</p>}
+                            </div>
+
+                            <div>
                               <label className="block text-sm font-medium text-gray-700 mb-1">Allowed Methods</label>
                               <div className="flex flex-wrap gap-2">
                                 {['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((method) => (
@@ -5666,6 +5742,7 @@ export default function EditRoutePage() {
                           value={wafPolicy}
                           onChange={setWafPolicy}
                           disabled={isSubmitting}
+                          vmSharingGate={wafVMSharingGate}
                         />
                       </div>
                     </AccordionContent>

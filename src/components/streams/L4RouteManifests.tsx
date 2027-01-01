@@ -1,7 +1,7 @@
 'use client';
 
-// L4 route Manifests tab: the TCPRoute/UDPRoute (carried in httpRouteYaml) and its
-// BackendTrafficPolicy, read-only, in the domain Manifests tab's layout.
+// L4 route Manifests tab: the TCPRoute/UDPRoute (carried in httpRouteYaml), its
+// BackendTrafficPolicy and its SecurityPolicy, read-only, in the domain Manifests tab's layout.
 
 import { useEffect, useState } from 'react';
 import { streamsApi } from '@/lib/api';
@@ -45,7 +45,7 @@ export function L4RouteManifests({ projectId, streamId, routeId, protocol }: Pro
     );
   }
   if (!yamls) return <p className="text-sm text-gray-500">Loading manifests…</p>;
-  if (!yamls.httpRouteYaml && !yamls.backendTrafficPolicyYaml) {
+  if (!yamls.httpRouteYaml && !yamls.backendTrafficPolicyYaml && !yamls.securityPolicyYaml) {
     return (
       <div className="text-center py-8 text-gray-500">
         <p>No manifests available.</p>
@@ -65,6 +65,12 @@ export function L4RouteManifests({ projectId, streamId, routeId, protocol }: Pro
         <div className="mb-6">
           <h3 className="text-sm font-medium text-gray-700 mb-2">BackendTrafficPolicy</h3>
           <ManifestYaml yaml={yamls.backendTrafficPolicyYaml} />
+        </div>
+      )}
+      {yamls.securityPolicyYaml && (
+        <div className="mb-6">
+          <h3 className="text-sm font-medium text-gray-700 mb-2">SecurityPolicy</h3>
+          <ManifestYaml yaml={yamls.securityPolicyYaml} />
         </div>
       )}
     </div>

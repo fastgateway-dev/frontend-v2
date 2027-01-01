@@ -934,6 +934,10 @@ export default function RouteDetailPage() {
                                       <span className="text-sm font-medium text-gray-700">Method</span>
                                       <p className="text-sm text-gray-900 mt-0.5">{hc.active.http.method || 'GET'}</p>
                                     </div>
+                                    <div>
+                                      <span className="text-sm font-medium text-gray-700">Protocol</span>
+                                      <p className="text-sm text-gray-900 mt-0.5">{hc.active.http.protocol || 'Default'}</p>
+                                    </div>
                                   </div>
                                   <div>
                                     <span className="text-sm font-medium text-gray-700">Expected Statuses</span>
@@ -968,11 +972,26 @@ export default function RouteDetailPage() {
                               )}
 
                               {hc.active.type === 'GRPC' && hc.active.grpc && (
+                                <div className="border-t pt-3 grid grid-cols-2 gap-4">
+                                  <div>
+                                    <span className="text-sm font-medium text-gray-700">Service Name</span>
+                                    <p className="text-sm text-gray-900 mt-0.5">
+                                      {hc.active.grpc.service || <span className="text-gray-400">Not set</span>}
+                                    </p>
+                                  </div>
+                                  <div>
+                                    <span className="text-sm font-medium text-gray-700">Hostname</span>
+                                    <p className="text-sm text-gray-900 mt-0.5">
+                                      {hc.active.grpc.hostname || <span className="text-gray-400">Not set</span>}
+                                    </p>
+                                  </div>
+                                </div>
+                              )}
+
+                              {hc.active.disableConnectionReuse && (
                                 <div className="border-t pt-3">
-                                  <span className="text-sm font-medium text-gray-700">Service Name</span>
-                                  <p className="text-sm text-gray-900 mt-0.5">
-                                    {hc.active.grpc.service || <span className="text-gray-400">Not set</span>}
-                                  </p>
+                                  <span className="text-sm font-medium text-gray-700">Connection reuse</span>
+                                  <p className="text-sm text-gray-900 mt-0.5">Disabled</p>
                                 </div>
                               )}
                             </div>
@@ -2133,6 +2152,16 @@ export default function RouteDetailPage() {
                             </div>
                           </div>
                         )}
+                        {route.securityPolicy!.config.cors!.allowOriginRegexes && route.securityPolicy!.config.cors!.allowOriginRegexes.length > 0 && (
+                          <div>
+                            <h3 className="text-sm font-medium text-gray-700 mb-2">Allowed Origin Regexes</h3>
+                            <div className="flex flex-wrap gap-1">
+                              {route.securityPolicy!.config.cors!.allowOriginRegexes.map((regex, idx) => (
+                                <code key={idx} className="px-2 py-1 bg-primary-50 rounded text-primary-700 text-sm font-mono">{regex}</code>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                         {route.securityPolicy!.config.cors!.allowMethods && route.securityPolicy!.config.cors!.allowMethods.length > 0 && (
                           <div>
                             <h3 className="text-sm font-medium text-gray-700 mb-2">Allowed Methods</h3>
@@ -2548,6 +2577,13 @@ export default function RouteDetailPage() {
 
                           <dt className="text-gray-500">Anomaly Threshold</dt>
                           <dd className="font-medium">{route.wafPolicy.config.anomalyThreshold ?? 5}</dd>
+
+                          <dt className="text-gray-500">WAF VM</dt>
+                          <dd className="font-medium">
+                            {route.wafPolicy.config.vmSharingScope === 'Namespace'
+                              ? 'Shared within the namespace'
+                              : 'Own VM'}
+                          </dd>
                         </dl>
 
                         {route.wafPolicy.config.disabledRuleIDs && route.wafPolicy.config.disabledRuleIDs.length > 0 && (

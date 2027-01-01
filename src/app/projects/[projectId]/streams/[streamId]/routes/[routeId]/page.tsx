@@ -13,7 +13,7 @@ import { streamsApi, permissionsApi } from '@/lib/api';
 import { L4RouteManifests } from '@/components/streams/L4RouteManifests';
 import { L4RouteHistory } from '@/components/streams/L4RouteHistory';
 import { L4RouteDeleteModal } from '@/components/streams/L4RouteDeleteModal';
-import { l4StatusBadge, policySummary, routeActions } from '@/lib/utils/l4route';
+import { clientIPRulesSummary, l4StatusBadge, policySummary, routeActions } from '@/lib/utils/l4route';
 import type { ProjectPermissions, Route, Stream } from '@/types';
 
 type ApiError = { response?: { data?: { error?: string } } };
@@ -100,6 +100,7 @@ export default function L4RouteDetailPage() {
   const isDeleteAction = route.pendingApproval?.action === 'delete';
   const backends = route.config?.backends ?? [];
   const policy = policySummary(route.backendTrafficPolicy?.config);
+  const ipRules = clientIPRulesSummary(route.config?.clientIPRules);
 
   return (
     <div className="p-8">
@@ -231,6 +232,16 @@ export default function L4RouteDetailPage() {
                     </ul>
                   )}
                 </section>
+                {ipRules.length > 0 && (
+                  <section>
+                    <h3 className="font-medium text-gray-900 mb-1">Client IP rules</h3>
+                    <ul className="list-disc pl-5 text-gray-700" data-testid="client-ip-rules">
+                      {ipRules.map((line) => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
                 <section className="text-gray-500">
                   <p>Created {new Date(route.createdAt).toLocaleString()}</p>
                   <p>Updated {new Date(route.updatedAt).toLocaleString()}</p>

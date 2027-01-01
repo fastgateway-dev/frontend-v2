@@ -24,6 +24,8 @@ import {
   TabsTrigger,
   TabsContent,
 } from '@/components/ui';
+import { EG110GateNote } from '@/components/features/eg110-gate-note';
+import { useProjectCapabilities } from '@/hooks/useProjectCapabilities';
 import { streamsApi, projectTeamsApi, projectNamespacesApi, kubernetesApi, permissionsApi } from '@/lib/api';
 import type {
   EntrypointPort,
@@ -40,6 +42,7 @@ import {
   L4_LB_TYPES,
   buildCreateInput,
   buildUpdateInput,
+  clientIPRulesGate,
   emptyPolicyForm,
   errorsForTab,
   l4RouteKind,
@@ -48,12 +51,14 @@ import {
   policyCapabilities,
   routeToFormState,
   tabErrors,
+  validateClientIPRules,
   validateL4Form,
   type L4BackendForm,
   type L4FormTab,
   type L4PolicyForm,
   type L4Protocol,
 } from '@/lib/utils/l4route';
+import { gatedControl } from '@/lib/utils/eg110-gates';
 import { freeClaims, myClaims, portLabel } from '@/lib/utils/stream-entrypoint';
 
 interface Props {
@@ -69,6 +74,11 @@ const TAB_LABELS: Record<L4FormTab, string> = {
   policy: 'Traffic Policy',
   preview: 'Preview',
 };
+
+const IP_RULE_LISTS = [
+  { field: 'ipAllow', label: 'Allowed CIDRs' },
+  { field: 'ipDeny', label: 'Denied CIDRs' },
+] as const;
 
 const emptyBackend = (): L4BackendForm => ({ namespace: '', service: '', port: '', weight: '100' });
 
@@ -115,6 +125,10 @@ export function L4RouteForm({ projectId, streamId, routeId }: Props) {
 
   const caps = policyCapabilities(protocol);
   const transport = protocol === 'udp' ? 'UDP' : 'TCP';
+  const { capabilities, fetchFailed } = useProjectCapabilities(projectId);
+  const ipGate = clientIPRulesGate(protocol, capabilities, fetchFailed);
+  // The server gates clientIPRules as one value, so both lists share one control.
+  const ipControl = gatedControl(ipGate, policy.ipAllow.trim() !== '' || policy.ipDeny.trim() !== '');
 
   // The stream's claimed ports on this protocol that no other route uses: not on
   // a route row, not held by another route's pending approval or latest deployed
@@ -218,7 +232,17 @@ export function L4RouteForm({ projectId, streamId, routeId }: Props) {
 
   const patchPolicy = (patch: Partial<L4PolicyForm>) => setPolicy((p) => ({ ...p, ...patch }));
 
-  const validateAll = () => validateL4Form({ isEdit, name, teamId, protocol, port, backends });
+  const clearClientIPRules = () => {
+    patchPolicy({ ipAllow: '', ipDeny: '' });
+    setFormErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== 'ipAllow' && k !== 'ipDeny')));
+  };
+
+  const validateAll = () =>
+    mergeTabErrors(
+      validateL4Form({ isEdit, name, teamId, protocol, port, backends }),
+      'policy',
+      validateClientIPRules(policy)
+    );
 
   const formValues = (listenerPort: number) => ({
     name: name.trim(),
@@ -259,13 +283,15 @@ export function L4RouteForm({ projectId, streamId, routeId }: Props) {
         const r = await streamsApi.previewUpdateRoute(projectId, streamId, routeId as string, buildUpdateInput(formValues(port)));
         if (seq !== previewSeq.current) return;
         setPreview({
-          current: { route: r.currentYaml, btp: r.currentBackendTrafficPolicyYaml },
-          proposed: { route: r.proposedYaml, btp: r.proposedBackendTrafficPolicyYaml },
+          current: { route: r.currentYaml, btp: r.currentBackendTrafficPolicyYaml, sp: r.currentSecurityPolicyYaml },
+          proposed: { route: r.proposedYaml, btp: r.proposedBackendTrafficPolicyYaml, sp: r.proposedSecurityPolicyYaml },
         });
       } else {
         const r = await streamsApi.previewCreateRoute(projectId, streamId, buildCreateInput(streamId, formValues(port)));
         if (seq !== previewSeq.current) return;
-        setPreview({ proposed: { route: r.proposedYaml, btp: r.proposedBackendTrafficPolicyYaml } });
+        setPreview({
+          proposed: { route: r.proposedYaml, btp: r.proposedBackendTrafficPolicyYaml, sp: r.proposedSecurityPolicyYaml },
+        });
       }
     } catch (error: unknown) {
       if (seq !== previewSeq.current) return;
@@ -551,7 +577,8 @@ export function L4RouteForm({ projectId, streamId, routeId }: Props) {
                 <div className="space-y-6">
                   {protocol === 'udp' && (
                     <p className="text-sm text-gray-500" data-testid="udp-policy-note">
-                      UDP routes support load balancing only. Circuit breaker and health checks do not apply to datagrams.
+                      UDP routes support load balancing and client IP rules. Circuit breaker and health checks do not apply
+                      to datagrams.
                     </p>
                   )}
 
@@ -655,6 +682,38 @@ export function L4RouteForm({ projectId, streamId, routeId }: Props) {
                       )}
                     </section>
                   )}
+
+                  <section className="space-y-2" data-testid="client-ip-rules">
+                    <h3 className="text-sm font-semibold text-gray-900">Client IP rules</h3>
+                    <EG110GateNote gate={ipGate} />
+                    <p className="text-xs text-gray-500">
+                      One IP address or CIDR per line. Denied ranges win over allowed ones. Envoy sees the address of the
+                      direct peer: if a load balancer in front of the gateway rewrites source addresses, use
+                      externalTrafficPolicy: Local or proxy protocol.
+                    </p>
+                    {IP_RULE_LISTS.map(({ field, label }) => (
+                      <div key={field}>
+                        <label htmlFor={field} className="block text-sm font-medium text-gray-700 mb-1">
+                          {label}
+                        </label>
+                        <textarea
+                          id={field}
+                          rows={3}
+                          className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm font-mono disabled:bg-gray-100 read-only:bg-gray-100"
+                          value={policy[field]}
+                          onChange={(e) => patchPolicy({ [field]: e.target.value })}
+                          disabled={ipControl === 'disabled'}
+                          readOnly={ipControl === 'clear-only'}
+                        />
+                        {formErrors[field] && <p className="text-sm text-red-600">{formErrors[field]}</p>}
+                      </div>
+                    ))}
+                    {ipControl === 'clear-only' && (
+                      <Button type="button" variant="secondary" size="sm" onClick={clearClientIPRules}>
+                        Clear client IP rules
+                      </Button>
+                    )}
+                  </section>
                 </div>
               </TabsContent>
 

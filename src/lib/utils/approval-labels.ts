@@ -11,6 +11,7 @@ export function approvalContextLabel(a: { streamName?: string; domainName?: stri
 export interface DiffSectionTitles {
   route: string;
   backendTrafficPolicy: string;
+  securityPolicy: string;
 }
 
 /** Older backends send no routeKind: keep today's HTTPRoute titles. */
@@ -21,5 +22,7 @@ export function diffSectionTitles(routeKind?: RouteKind): DiffSectionTitles {
     route: `${kind} Changes`,
     // L4 policies carry LB / circuit breaker / health check, never compression.
     backendTrafficPolicy: l4 ? 'BackendTrafficPolicy Changes' : 'BackendTrafficPolicy Changes (Compression)',
+    // A stream route's SecurityPolicy only carries client IP rules.
+    securityPolicy: l4 ? 'SecurityPolicy Changes (Client IP rules)' : 'SecurityPolicy Changes (CORS)',
   };
 }

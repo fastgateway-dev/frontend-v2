@@ -18,8 +18,16 @@ jest.mock('@/lib/api', () => ({
   projectTeamsApi: { listMyTeams: jest.fn() },
   projectNamespacesApi: { list: jest.fn() },
   kubernetesApi: { listServices: jest.fn() },
+  projectsApi: { getCapabilities: jest.fn() },
 }));
-import { streamsApi, permissionsApi, projectTeamsApi, projectNamespacesApi, kubernetesApi } from '@/lib/api';
+import {
+  streamsApi,
+  permissionsApi,
+  projectTeamsApi,
+  projectNamespacesApi,
+  kubernetesApi,
+  projectsApi,
+} from '@/lib/api';
 
 const ROUTE = {
   id: 'r1', name: 'db', description: 'pg', teamId: 't1', protocol: 'tcp', status: 'active',
@@ -35,10 +43,13 @@ const CLAIMS = [
   { transport: 'UDP', port: 5353 },
 ];
 
+const CAPS = { rateLimitAvailable: true, udpClientIPRulesAvailable: true, envoyGatewayVersionKnown: true };
+
 const optionLabels = () => within(screen.getByLabelText('Listener Port')).getAllByRole('option').map((o) => o.textContent);
 
 beforeEach(() => {
   jest.resetAllMocks();
+  (projectsApi.getCapabilities as jest.Mock).mockResolvedValue(CAPS);
   (streamsApi.get as jest.Mock).mockResolvedValue({
     id: 's1',
     name: 'pg-stream',
@@ -487,6 +498,121 @@ test('edit previews the update diff and returns to the route detail page', async
   );
   fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
   await waitFor(() => expect(push).toHaveBeenCalledWith('/projects/p1/streams/s1/routes/r1'));
+});
+
+describe('client IP rules', () => {
+  const RULES = { allow: ['10.0.0.0/8', '192.168.1.1'], deny: ['10.1.0.0/16'] };
+  const UDP_ROUTE = {
+    ...ROUTE,
+    name: 'dns',
+    protocol: 'udp',
+    config: { ...ROUTE.config, listenerPort: 53, clientIPRules: RULES },
+  };
+  const allowed = () => screen.getByLabelText('Allowed CIDRs');
+  const denied = () => screen.getByLabelText('Denied CIDRs');
+  const capabilityOff = () =>
+    (projectsApi.getCapabilities as jest.Mock).mockResolvedValue({ ...CAPS, udpClientIPRulesAvailable: false });
+
+  const renderEdit = async () => {
+    render(<L4RouteForm projectId="p1" streamId="s1" routeId="r1" />);
+    await screen.findByLabelText('Name');
+    tab(/^Traffic Policy/);
+  };
+
+  test('TCP is not gated by the UDP capability', async () => {
+    capabilityOff();
+    await renderEdit();
+    expect(projectsApi.getCapabilities).toHaveBeenCalledWith('p1');
+    expect(screen.getByTestId('client-ip-rules')).toBeInTheDocument();
+    expect(allowed()).toBeEnabled();
+    expect(denied()).toBeEnabled();
+    expect(allowed()).not.toHaveAttribute('readonly');
+    expect(screen.queryByTestId('eg110-gate-note')).not.toBeInTheDocument();
+  });
+
+  test('UDP without the capability disables both lists and says why', async () => {
+    capabilityOff();
+    await renderCreate();
+    fireEvent.click(screen.getByRole('radio', { name: 'UDP' }));
+    tab(/^Traffic Policy/);
+    expect(allowed()).toBeDisabled();
+    expect(denied()).toBeDisabled();
+    expect(screen.getByTestId('eg110-gate-note')).toHaveTextContent('Needs Envoy Gateway 1.10 or later.');
+    expect(screen.getByTestId('udp-policy-note')).toHaveTextContent(
+      'UDP routes support load balancing and client IP rules. Circuit breaker and health checks do not apply to datagrams.'
+    );
+  });
+
+  test('UDP saved rules stay read-only without the capability and are still sent', async () => {
+    capabilityOff();
+    (streamsApi.getRoute as jest.Mock).mockResolvedValue(UDP_ROUTE);
+    (streamsApi.updateRoute as jest.Mock).mockResolvedValue({ id: 'r1' });
+    await renderEdit();
+    for (const box of [allowed(), denied()]) {
+      expect(box).toBeEnabled();
+      expect(box).toHaveAttribute('readonly');
+    }
+    expect(allowed()).toHaveValue('10.0.0.0/8\n192.168.1.1');
+    expect(denied()).toHaveValue('10.1.0.0/16');
+    await submitFromPreview('Save Changes');
+    const [, , , body] = (streamsApi.updateRoute as jest.Mock).mock.calls[0];
+    expect(body.config.clientIPRules).toEqual(RULES);
+  });
+
+  test('Clear removes both saved UDP lists as one value without the capability', async () => {
+    capabilityOff();
+    (streamsApi.getRoute as jest.Mock).mockResolvedValue(UDP_ROUTE);
+    (streamsApi.updateRoute as jest.Mock).mockResolvedValue({ id: 'r1' });
+    await renderEdit();
+    const section = within(screen.getByTestId('client-ip-rules'));
+    expect(section.getAllByRole('button', { name: 'Clear client IP rules' })).toHaveLength(1);
+    expect(section.queryByRole('button', { name: 'Clear' })).not.toBeInTheDocument();
+    fireEvent.click(section.getByRole('button', { name: 'Clear client IP rules' }));
+    for (const box of [allowed(), denied()]) {
+      expect(box).toHaveValue('');
+      expect(box).toBeDisabled();
+    }
+    await submitFromPreview('Save Changes');
+    const [, , , body] = (streamsApi.updateRoute as jest.Mock).mock.calls[0];
+    expect('clientIPRules' in body.config).toBe(false);
+  });
+
+  test('Clear also removes the list errors', async () => {
+    capabilityOff();
+    (streamsApi.getRoute as jest.Mock).mockResolvedValue({
+      ...UDP_ROUTE,
+      config: { ...UDP_ROUTE.config, clientIPRules: { allow: ['nope'] } },
+    });
+    await renderEdit();
+    await submitFromPreview('Save Changes');
+    expect(screen.getByText('"nope" is not an IP address or CIDR')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear client IP rules' }));
+    expect(screen.queryByText('"nope" is not an IP address or CIDR')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tab-error-policy')).not.toBeInTheDocument();
+  });
+
+  test('a new TCP route sends the typed rules', async () => {
+    (streamsApi.createRoute as jest.Mock).mockResolvedValue({ id: 'r9' });
+    await renderCreate();
+    await fillValid('6379');
+    tab(/^Traffic Policy/);
+    fireEvent.change(allowed(), { target: { value: '10.0.0.0/8' } });
+    await submitFromPreview();
+    const [, , body] = (streamsApi.createRoute as jest.Mock).mock.calls[0];
+    expect(body.config.clientIPRules).toEqual({ allow: ['10.0.0.0/8'] });
+  });
+
+  test('an invalid entry blocks submit and is reported on the Traffic Policy tab', async () => {
+    await renderCreate();
+    await fillValid('6379');
+    tab(/^Traffic Policy/);
+    fireEvent.change(allowed(), { target: { value: 'nope' } });
+    await submitFromPreview();
+    expect(screen.getByText('"nope" is not an IP address or CIDR')).toBeInTheDocument();
+    expect(screen.getByTestId('tab-error-policy')).toBeInTheDocument();
+    expect(allowed()).toHaveValue('nope');
+    expect(streamsApi.createRoute).not.toHaveBeenCalled();
+  });
 });
 
 // Kept last: the success-with-warnings path schedules a delayed redirect.
