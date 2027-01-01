@@ -326,7 +326,7 @@ export default function ApprovalReviewPage() {
         {diffData && (diffData.currentSecurityPolicyYaml || diffData.proposedSecurityPolicyYaml) && (
           <Card>
             <CardContent className="pt-6">
-              <h2 className="text-lg font-semibold text-gray-900 mb-4">SecurityPolicy Changes (CORS)</h2>
+              <h2 className="text-lg font-semibold text-gray-900 mb-4">{titles.securityPolicy}</h2>
               <YamlDiffViewer
                 currentYaml={diffData.currentSecurityPolicyYaml}
                 proposedYaml={diffData.proposedSecurityPolicyYaml || ''}

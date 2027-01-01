@@ -283,13 +283,15 @@ export function L4RouteForm({ projectId, streamId, routeId }: Props) {
         const r = await streamsApi.previewUpdateRoute(projectId, streamId, routeId as string, buildUpdateInput(formValues(port)));
         if (seq !== previewSeq.current) return;
         setPreview({
-          current: { route: r.currentYaml, btp: r.currentBackendTrafficPolicyYaml },
-          proposed: { route: r.proposedYaml, btp: r.proposedBackendTrafficPolicyYaml },
+          current: { route: r.currentYaml, btp: r.currentBackendTrafficPolicyYaml, sp: r.currentSecurityPolicyYaml },
+          proposed: { route: r.proposedYaml, btp: r.proposedBackendTrafficPolicyYaml, sp: r.proposedSecurityPolicyYaml },
         });
       } else {
         const r = await streamsApi.previewCreateRoute(projectId, streamId, buildCreateInput(streamId, formValues(port)));
         if (seq !== previewSeq.current) return;
-        setPreview({ proposed: { route: r.proposedYaml, btp: r.proposedBackendTrafficPolicyYaml } });
+        setPreview({
+          proposed: { route: r.proposedYaml, btp: r.proposedBackendTrafficPolicyYaml, sp: r.proposedSecurityPolicyYaml },
+        });
       }
     } catch (error: unknown) {
       if (seq !== previewSeq.current) return;

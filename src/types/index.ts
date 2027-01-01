@@ -404,6 +404,8 @@ export interface StreamRouteYAML {
   routeYaml: string;
   /** Empty or absent when the route has no BackendTrafficPolicy. */
   backendTrafficPolicyYaml?: string;
+  /** Empty or absent when the route has no SecurityPolicy (no client IP rules). */
+  securityPolicyYaml?: string;
 }
 
 export interface StreamYAMLs {
@@ -426,6 +428,7 @@ export interface RouteYAMLs {
 export interface L4PreviewCreateResult {
   proposedYaml: string;
   proposedBackendTrafficPolicyYaml?: string;
+  proposedSecurityPolicyYaml?: string;
 }
 
 /** POST /streams/:streamId/routes/:routeId/preview. */
@@ -434,6 +437,8 @@ export interface L4PreviewUpdateResult {
   proposedYaml: string;
   currentBackendTrafficPolicyYaml?: string;
   proposedBackendTrafficPolicyYaml?: string;
+  currentSecurityPolicyYaml?: string;
+  proposedSecurityPolicyYaml?: string;
 }
 
 /** GET .../routes/:routeId/preview-delete (same shape as routesApi.previewDelete). */
