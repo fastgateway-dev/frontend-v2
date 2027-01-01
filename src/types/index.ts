@@ -504,6 +504,11 @@ export interface DomainSettingsConfig {
   http3?: HTTP3Config;
   tls?: TLSSettingsConfig;
   mtls?: DomainMTLSConfig;
+  headers?: DomainHeadersConfig;
+}
+
+export interface DomainHeadersConfig {
+  disableRetryAfterHeader?: boolean;
 }
 
 export interface ClientConnectionConfig {
