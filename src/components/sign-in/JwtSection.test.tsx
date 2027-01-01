@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { signInApi, ssoApi } from '@/lib/api';
 import type { JwtProvider, JwtSettings, SignInPolicy } from '@/types';
@@ -239,10 +239,139 @@ describe('warnings', () => {
     expect(screen.getByText(/came in through Proxy 1 or Proxy 2/)).toBeInTheDocument();
   });
 
+  describe('other values for a provider that stays', () => {
+    const change = async (user: ReturnType<typeof setup>['user'], label: string, value: string) => {
+      await user.click(button('Edit Proxy 2'));
+      await user.clear(screen.getByLabelText(label));
+      if (value) await user.type(screen.getByLabelText(label), value);
+      await user.click(button('Done'));
+    };
+    const note = () => screen.queryByText(/if the new values don't match their token/);
+
+    test.each([
+      ['Header', 'X-Other'],
+      ['Audience', 'http://other.example.com'],
+      ['JWKS URL', 'https://other.example.com/jwks.json'],
+      ['Email claim', 'username'],
+    ])('%s: may sign people out, so test first', async (label, value) => {
+      const { user } = setup();
+      await change(user, label, value);
+      expect(note()).toHaveTextContent(/came in through Proxy 2 are signed out at their next refresh.*15 minutes.*Run Test/);
+      expect(note()).not.toHaveTextContent('Proxy 1');
+      // Nobody is certain to be signed out.
+      expect(screen.getAllByText(/next refresh/)).toHaveLength(1);
+    });
+
+    test.each([
+      ['another label', 'Label', 'Renamed'],
+      ['the same header in another case', 'Header', 'x-jwt-2'],
+      ['the default email claim left empty', 'Email claim', ''],
+    ])('not for %s', async (_, label, value) => {
+      const { user } = setup();
+      await change(user, label, value);
+      expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+      expect(screen.queryByText(/next refresh/)).not.toBeInTheDocument();
+    });
+
+    test('not when JWT sign-in was off, or is turned off now', async () => {
+      const { user } = setup({ enabled: false });
+      await change(user, 'Audience', 'other');
+      await user.click(screen.getByLabelText('Turn on JWT sign-in'));
+      expect(note()).not.toBeInTheDocument();
+      cleanup();
+
+      setup();
+      await change(user, 'Audience', 'other');
+      await user.click(screen.getByLabelText('Turn on JWT sign-in'));
+      expect(note()).not.toBeInTheDocument();
+      expect(screen.getByText(/came in through the proxy/)).toBeInTheDocument();
+    });
+
+    test('stands beside the note on a removed provider', async () => {
+      const { user } = setup();
+      await user.click(button('Remove Proxy 1'));
+      await change(user, 'Audience', 'other');
+      expect(note()).toHaveTextContent('Proxy 2');
+      expect(screen.getByText(/came in through Proxy 1 are signed out/)).toBeInTheDocument();
+    });
+  });
+
   test('removing a provider while JWT is off signs nobody out', async () => {
     const { user } = setup({ enabled: false });
     await user.click(button('Remove Proxy 1'));
     expect(screen.queryByText(/next refresh/)).not.toBeInTheDocument();
+  });
+});
+
+describe('when the stored settings are not what the page shows', () => {
+  const getJwt = signInApi.getJwt as jest.Mock;
+
+  test.each<[string, JwtSettings]>([
+    ['JWT was turned off', { enabled: false, providers: [provider(1), provider(2)] }],
+    ['a provider was added', { enabled: true, providers: [provider(1), provider(2), provider(3)] }],
+    ['a provider was removed', { enabled: true, providers: [provider(1)] }],
+    ['a value was changed', { enabled: true, providers: [provider(1), { ...provider(2), audience: 'other' }] }],
+    ['the order was changed', { enabled: true, providers: [provider(2), provider(1)] }],
+  ])('saves nothing, says so and keeps the edits: %s', async (_, stored) => {
+    const { user, onSaved } = setup({}, { ...closed, forceSSO: true });
+    getJwt.mockResolvedValue(stored);
+    await user.click(button('Remove Proxy 1'));
+    await user.click(save());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Nothing was saved.*changed since you opened this page.*Reload/);
+    expect(updateJwt).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.queryByText('Proxy 1')).not.toBeInTheDocument();
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+  });
+
+  // The question can stay open for minutes.
+  test('does not overwrite a change made while the Force SSO question is open', async () => {
+    const { user } = setup({ enabled: false }, { ...closed, forceSSO: true });
+    confirm.mockImplementation(() => {
+      getJwt.mockResolvedValue({ enabled: false, providers: [provider(1)] });
+      return true;
+    });
+    await user.click(screen.getByLabelText('Turn on JWT sign-in'));
+    await user.click(save());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Nothing was saved.*changed since you opened this page.*Reload/);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(updateJwt).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Turn on JWT sign-in')).toBeChecked();
+  });
+
+  test('are not read when the answer to the Force SSO question is no', async () => {
+    const { user } = setup({ enabled: false }, { ...closed, forceSSO: true });
+    let readsBefore = -1;
+    confirm.mockImplementation(() => {
+      readsBefore = getJwt.mock.calls.length;
+      return false;
+    });
+    await user.click(screen.getByLabelText('Turn on JWT sign-in'));
+    await user.click(save());
+
+    await waitFor(() => expect(save()).toHaveTextContent('Save'));
+    // Once, to word the question.
+    expect(readsBefore).toBe(1);
+    expect(getJwt).toHaveBeenCalledTimes(1);
+    expect(updateJwt).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('saves when the values are the same', async () => {
+    const { user } = setup();
+    getJwt.mockResolvedValue({ enabled: true, providers: [{ ...provider(1) }, { ...provider(2) }] });
+    await user.click(save());
+    expect(await screen.findByText('Saved.')).toBeInTheDocument();
+  });
+
+  test('saves nothing when they can not be read, and says so', async () => {
+    const { user } = setup();
+    getJwt.mockRejectedValue(new Error('Network Error'));
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Nothing was saved.*could not be read/);
+    expect(updateJwt).not.toHaveBeenCalled();
   });
 });
 

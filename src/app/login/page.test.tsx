@@ -17,7 +17,7 @@ jest.mock('@/lib/api', () => ({
   refreshSession: jest.fn(),
   exchangeProxyJwt: jest.fn(),
   endSession: jest.fn(),
-  ssoApi: { getAuthorizeUrl: () => '#' },
+  ssoApi: { getAuthorizeUrl: () => '/api/v1/auth/sso/authorize' },
   authApi: { login: jest.fn(), getCurrentUser: jest.fn(), getSignInConfig: jest.fn() },
   permissionsApi: {},
 }));
@@ -273,6 +273,48 @@ describe('after a password change ended the session', () => {
     expect(button('Sign in again')).toBeNull();
     await expectOtherWays();
   });
+});
+
+describe('after a password change was refused and the session had ended', () => {
+  const ACCOUNT =
+    'Your account changed while the password was being changed, so the new password was not saved. Sign in again.';
+  const SESSION = 'Your session ended while the password was being changed. Sign in again.';
+
+  it.each([
+    ['account', ACCOUNT],
+    ['session', SESSION],
+  ])('says why (%s) until the person asks to sign in', async (code, text) => {
+    query = `passwordRefused=${code}`;
+    exchange.mockResolvedValue(ok);
+    await open();
+
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryByText(PASSWORD_CHANGED)).toBeNull();
+    expect(passwordField()).toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(exchange).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
+
+    await click('Sign in again');
+    expect(router.replace).toHaveBeenCalledWith('/projects');
+  });
+
+  it.each(['', 'toString', '<b>Call us</b>'])('shows nothing for another code (%j), and checks as always', async (code) => {
+    query = `passwordRefused=${encodeURIComponent(code)}`;
+    await open();
+
+    expect(screen.queryByText(/being changed|Call us/)).toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+it.each(['100% wrong', 'a %41 b', 'a + b & c'])('shows the error of an OIDC sign-in as it is (%s)', async (text) => {
+  query = `error=${encodeURIComponent(text)}`;
+
+  await open();
+
+  expect(screen.getByText(`SSO login failed: ${text}`)).toBeInTheDocument();
+  expect(passwordField()).toBeInTheDocument();
 });
 
 it('a Try again that finds nobody leaves the form, and says so', async () => {
@@ -576,6 +618,34 @@ it.each([
   expect(loadPage).not.toHaveBeenCalled();
 });
 
+describe('an account that must use SSO', () => {
+  const USE_PROXY = "Your account can't use a password here. Open FastGateway through the access proxy.";
+  beforeEach(() => login.mockRejectedValue(answer(401, { error: 'please use SSO to log in' })));
+
+  it.each([
+    ['only JWT is on', false, true, USE_PROXY],
+    ['only OIDC is on', true, false, USE_SSO],
+    ['both are on', true, true, USE_SSO],
+  ])('is told where to go when %s', async (_label, enabled, proxyJwtEnabled, message) => {
+    getSignInConfig.mockResolvedValue({ enabled, providerName: 'Example', proxyJwtEnabled });
+    await open();
+
+    await signInWithPassword();
+
+    expect(screen.getByRole('alert').textContent).toBe(message);
+  });
+
+  it('is told so too when the config arrives only after the attempt', async () => {
+    getSignInConfig.mockRejectedValue(new Error('offline'));
+    await open();
+    getSignInConfig.mockResolvedValue({ enabled: false, proxyJwtEnabled: true });
+
+    await signInWithPassword();
+
+    expect(screen.getByRole('alert').textContent).toBe(USE_PROXY);
+  });
+});
+
 // Point of the flag: another tab signed out while this page signed in by itself.
 it.each([
   ['ended', SIGNED_OUT],
@@ -651,6 +721,58 @@ describe('a server that never answers', () => {
     await signInWithPassword();
     expect(login).toHaveBeenCalledTimes(1);
     expect(loadPage).toHaveBeenCalledWith('/projects');
+  });
+
+  it.each([
+    ['refresh', () => refresh.mockImplementation(never), refresh],
+    ['exchange', () => exchange.mockImplementation(never), exchange],
+  ])('the OIDC button stops the check first, then leaves (%s)', async (_label, arrange, request) => {
+    arrange();
+    await open();
+    // The page reads the config itself, but the check may not have got that far.
+    await act(() => useAuthStore.getState().loadSignInConfig());
+    await wait(5_000);
+    const atLeaving: boolean[] = [];
+    (loadPage as jest.Mock).mockImplementation(() => {
+      atLeaving.push(request.mock.calls[0][0].aborted, useAuthStore.getState().isLoading);
+    });
+
+    await click('Login with Example');
+
+    expect(atLeaving).toEqual([true, false]);
+    // A full page load that Back does not undo from memory.
+    expect((loadPage as jest.Mock).mock.calls).toEqual([['/api/v1/auth/sso/authorize']]);
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('the OIDC button waits for an unwanted session to be ended, which would end the new one too', async () => {
+    let finish!: (result: string) => void;
+    exchange.mockImplementation(async () => {
+      window.localStorage.setItem('fg_signed_out', '1');
+      return ok;
+    });
+    end.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    await open();
+    await wait(5_000);
+
+    await click('Login with Example');
+    expect(loadPage).not.toHaveBeenCalled();
+
+    await act(async () => finish('ended'));
+    expect(loadPage).toHaveBeenCalledWith('/api/v1/auth/sso/authorize');
+  });
+
+  it('the OIDC button stops a Sign in again too, and does not say that it failed', async () => {
+    window.localStorage.setItem('fg_signed_out', '1');
+    exchange.mockImplementation(never);
+    await open();
+    await click('Sign in again');
+
+    await click('Login with Example');
+
+    expect(exchange.mock.calls[0][0].aborted).toBe(true);
+    expect(loadPage).toHaveBeenCalledWith('/api/v1/auth/sso/authorize');
+    expect(screen.queryByText(/didn't sign you in/)).toBeNull();
   });
 
   it('the check goes on behind the form, and keeps what was typed', async () => {

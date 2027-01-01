@@ -11,8 +11,9 @@ import {
   MAX_JWT_PROVIDERS,
   providerName,
   sameProvider,
+  sameToken,
 } from '@/lib/utils/jwt-provider';
-import { SAVE_UNCERTAIN, saveRefusal, serverError } from '@/lib/utils/settings-error';
+import { SAVE_UNCERTAIN, saveRefusal, serverError, staleProblem } from '@/lib/utils/settings-error';
 import type { JwtProvider, JwtSettings, SignInPolicy } from '@/types';
 import { JwtProviderModal } from './JwtProviderModal';
 import { CheckboxField, SectionForm, Warning, type SaveOutcome } from './SectionForm';
@@ -37,6 +38,20 @@ function peopleCutOff(saved: JwtSettings, enabled: boolean, providers: JwtProvid
   return gone.length > 0 ? gone.join(' or ') : undefined;
 }
 
+/** The providers that stay, but may no longer accept the tokens of the people who came in through them. */
+function changedProviders(saved: JwtSettings, enabled: boolean, providers: JwtProvider[]): string | undefined {
+  if (!saved.enabled || !enabled) return undefined;
+  const changed = providers.flatMap((p, i) => {
+    const before = saved.providers.find((other) => other.issuer === p.issuer);
+    return before && !sameToken(before, p) ? [providerName(p, i)] : [];
+  });
+  return changed.length > 0 ? changed.join(' or ') : undefined;
+}
+
+/** The order counts: the providers are tried one after the other. */
+const sameProviders = (a: JwtProvider[], b: JwtProvider[]): boolean =>
+  a.length === b.length && a.every((p, i) => sameProvider(p, b[i]));
+
 export function JwtSection({ saved, onSaved, policy }: JwtSectionProps) {
   const listHeading = useRef<HTMLHeadingElement>(null);
   const [enabled, setEnabled] = useState(saved.enabled);
@@ -47,13 +62,16 @@ export function JwtSection({ saved, onSaved, policy }: JwtSectionProps) {
   // never stands next to other values than it is for.
   const [tests, setTests] = useState<ReadonlyMap<JwtProvider, TestState>>(new Map());
 
-  const hasChanges =
-    enabled !== saved.enabled ||
-    providers.length !== saved.providers.length ||
-    !providers.every((p, i) => sameProvider(p, saved.providers[i]));
+  const hasChanges = enabled !== saved.enabled || !sameProviders(providers, saved.providers);
 
   const save = async (): Promise<SaveOutcome> => {
     if (enabled && !(await confirmForceSso({ jwtEnabled: true }))) return 'cancelled';
+    // After the question, which can stay open for long.
+    const stale = await staleProblem(
+      signInApi.getJwt,
+      (stored) => stored.enabled === saved.enabled && sameProviders(stored.providers, saved.providers)
+    );
+    if (stale) return { error: stale };
     try {
       const updated = await signInApi.updateJwt({ enabled, providers });
       setEnabled(updated.enabled);
@@ -95,6 +113,7 @@ export function JwtSection({ saved, onSaved, policy }: JwtSectionProps) {
   };
 
   const cutOff = peopleCutOff(saved, enabled, providers);
+  const changed = changedProviders(saved, enabled, providers);
   const isOpenToAll = policy?.allowedDomains.length === 0 && policy.allowedEmails.length === 0;
   const isFull = providers.length >= MAX_JWT_PROVIDERS;
 
@@ -203,6 +222,13 @@ export function JwtSection({ saved, onSaved, policy }: JwtSectionProps) {
           <Warning>
             After you save, people who came in through {cutOff} are signed out at their next refresh, within about 15
             minutes. That includes you if you came in that way.
+          </Warning>
+        )}
+        {changed && (
+          <Warning>
+            After you save, people who came in through {changed} are signed out at their next refresh, within about 15
+            minutes, if the new values don&apos;t match their token. That includes you if you came in that way. Run Test
+            first.
           </Warning>
         )}
       </SectionForm>

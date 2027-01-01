@@ -1,5 +1,6 @@
 import apiClient, { setAccessToken, getAccessToken, clearTokens, watchSession } from './client';
-import type { SignInCheckConfig } from './client';
+import type { LoginPathConfig, SignInCheckConfig } from './client';
+import { passwordRefusedPath } from '@/lib/utils/login-path';
 import type {
   LoginRequest,
   LoginResponse,
@@ -9,6 +10,16 @@ import type {
   ApiTokenCapabilities,
   ChangePasswordRequest,
 } from '@/types';
+
+// The backend's text when someone else changed the account meanwhile.
+const ACCOUNT_CHANGED_ERROR = 'your account changed while the password was being changed; sign in again';
+
+const passwordChangeConfig: LoginPathConfig = {
+  _loginPath: (refusal) => {
+    const text = (refusal.response?.data as { error?: unknown } | null | undefined)?.error;
+    return passwordRefusedPath(text === ACCOUNT_CHANGED_ERROR ? 'account' : 'session');
+  },
+};
 
 export const authApi = {
   login: async (data: LoginRequest): Promise<LoginResponse> => {
@@ -61,10 +72,11 @@ export const authApi = {
   // access token in the response (and a rotated refresh cookie), unless the
   // request had no valid refresh cookie: then the answer is 204, this session
   // has ended too, and the person must sign in again. An answer that comes after
-  // another sign-in or sign-out leaves the token alone.
+  // another sign-in or sign-out leaves the token alone. When a 401 has ended the
+  // session, the login page says why.
   changePassword: async (data: ChangePasswordRequest): Promise<{ signedOut: boolean }> => {
     const isCurrent = watchSession();
-    const response = await apiClient.put<{ accessToken: string }>('/auth/password', data);
+    const response = await apiClient.put<{ accessToken: string }>('/auth/password', data, passwordChangeConfig);
     if (!isCurrent()) {
       return { signedOut: getAccessToken() === null };
     }

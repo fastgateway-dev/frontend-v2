@@ -178,7 +178,7 @@ describe('api client tokens', () => {
       client.setAccessToken(A);
       postSpy.mockRejectedValue(failure);
 
-      await expect(client[name]()).resolves.toEqual({ status: 'unavailable' });
+      await expect(client[name]()).resolves.toMatchObject({ status: 'unavailable' });
 
       expect(client.getAccessToken()).toBeNull();
     });
@@ -231,7 +231,7 @@ describe('api client tokens', () => {
       const client = loadClient();
       postSpy.mockRejectedValueOnce(httpError(503)).mockResolvedValueOnce({ data: { accessToken: A2 } });
 
-      await expect(client[name]()).resolves.toEqual({ status: 'unavailable' });
+      await expect(client[name]()).resolves.toMatchObject({ status: 'unavailable' });
       await expect(client[name]()).resolves.toEqual({ status: 'ok', accessToken: A2 });
     });
   });
@@ -242,6 +242,25 @@ describe('api client tokens', () => {
 
     await expect(client.refreshSession()).resolves.toEqual({ status: 'unavailable' });
   });
+
+  // Without an answer there may be a session all the same. A 200 is no error
+  // answer: it may have set the cookie.
+  it.each([
+    ['a 500', () => postSpy.mockRejectedValue(httpError(500)), true],
+    ['a 502', () => postSpy.mockRejectedValue(httpError(502)), true],
+    ['a 503', () => postSpy.mockRejectedValue(httpError(503)), true],
+    ['no answer', () => postSpy.mockRejectedValue(networkError()), undefined],
+    ['a 200 without a token', () => postSpy.mockResolvedValue({ data: '<html></html>' }), undefined],
+    ['a 200 with an unreadable token', () => postSpy.mockResolvedValue({ data: { accessToken: 'x' } }), undefined],
+  ] as [string, () => void, true | undefined][])(
+    'exchangeProxyJwt says whether it is known to have made no session: %s',
+    async (_label, arrange, madeNoSession) => {
+      const client = loadClient();
+      arrange();
+
+      await expect(client.exchangeProxyJwt()).resolves.toEqual({ status: 'unavailable', madeNoSession });
+    }
+  );
 
   it('exchangeProxyJwt is denied on 403, with the reason from the body', async () => {
     const client = loadClient();
@@ -802,6 +821,8 @@ describe('api client tokens', () => {
           await jest.advanceTimersByTimeAsync(15_000);
           await expect(ended).resolves.toBe('failed');
           expect(client.getAccessToken()).toBeNull();
+          // So that its late cookie can't replace the one of a later sign-in.
+          expect(postSpy.mock.calls[0][2].signal.aborted).toBe(true);
 
           // Someone signs in before the old answer arrives.
           client.setAccessToken(B);

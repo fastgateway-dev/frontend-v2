@@ -3,7 +3,7 @@ import SSOCallbackPage from './page';
 import { refreshSession } from '@/lib/api/client';
 
 const router = { push: jest.fn() };
-const params = new URLSearchParams();
+let params = new URLSearchParams();
 jest.mock('next/navigation', () => ({ useRouter: () => router, useSearchParams: () => params }));
 jest.mock('@/lib/api/client', () => ({
   ...jest.requireActual('@/lib/api/client'),
@@ -18,7 +18,18 @@ const open = async (session: unknown, flag = '1') => {
   });
   return window.localStorage.getItem('fg_signed_out');
 };
-beforeEach(() => router.push.mockClear());
+beforeEach(() => {
+  router.push.mockClear();
+  params = new URLSearchParams();
+});
+
+it.each(['100% wrong', 'a %41 b'])('shows an error as it is (%s)', async (text) => {
+  params = new URLSearchParams({ error: text });
+
+  await open({ status: 'signed_out' });
+
+  expect(screen.getByText(text)).toBeInTheDocument();
+});
 
 it.each(['1', 'failed'])('an OIDC sign-in clears the signed-out flag (%s)', async (flag) => {
   await expect(open({ status: 'ok', accessToken: 'token' }, flag)).resolves.toBeNull();

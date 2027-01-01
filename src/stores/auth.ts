@@ -52,6 +52,11 @@ interface AuthState extends SignInState {
    */
   login: (username: string, password: string) => Promise<void>;
   /**
+   * Stops the check that is running, if any, before another way to sign in
+   * takes its place. Never rejects.
+   */
+  stopCheck: () => Promise<void>;
+  /**
    * Signs out and leaves for the login page with a full page load. The
    * signed-out flag says whether the server could end the session.
    */
@@ -187,8 +192,12 @@ const findSession = async ({ isAsked, stop, readConfig }: Check): Promise<SignIn
       restoreSignOut();
       return { ...SIGNED_OUT, signInError: exchange.reason };
     case 'unavailable':
-      // There may be a session all the same, if only the answer got lost.
-      doubtSignOut();
+      if (exchange.madeNoSession) {
+        restoreSignOut();
+      } else {
+        // There may be a session all the same, if only the answer got lost.
+        doubtSignOut();
+      }
       return { ...SIGNED_OUT, signInError: CANT_CHECK_SIGN_IN };
     default:
       restoreSignOut();
@@ -273,13 +282,17 @@ export const useAuthStore = create<AuthState>((set, get) => {
     ...SIGNED_OUT,
     isLoading: true,
 
-    login: async (username, password) => {
+    stopCheck: async () => {
       // A late answer to the check could put the access proxy's identity in
-      // place of this sign-in.
+      // place of the sign-in that follows.
       while (running) {
         running.stop();
         await running.done;
       }
+    },
+
+    login: async (username, password) => {
+      await get().stopCheck();
       await authApi.login({ username, password });
       clearSignedOut();
     },
