@@ -112,3 +112,52 @@ test('a failed metrics test shows the server error, not the axios status text', 
 
   expect(await screen.findByText(/project admin access required/i)).toBeInTheDocument();
 });
+
+const save = () => userEvent.click(screen.getByRole('button', { name: /save observability settings/i }));
+const savedFilters = () => (projectsApi.update as jest.Mock).mock.calls[0][1].metricsLabelFilters;
+
+test('the label filter is loaded, extended and saved', async () => {
+  asUser({ isProjectAdmin: true });
+  (projectsApi.get as jest.Mock).mockResolvedValue({ ...project, metricsLabelFilters: { cluster: 'prod' } });
+  await renderLoaded();
+  expect(screen.getByLabelText('Label 1 name')).toHaveValue('cluster');
+  expect(screen.getByLabelText('Label 1 value')).toHaveValue('prod');
+
+  await userEvent.click(screen.getByRole('button', { name: /add label/i }));
+  await userEvent.type(screen.getByLabelText('Label 2 name'), ' region ');
+  await userEvent.type(screen.getByLabelText('Label 2 value'), 'eu');
+  await userEvent.click(screen.getByRole('button', { name: /add label/i })); // left blank
+  await save();
+
+  await waitFor(() => expect(projectsApi.update).toHaveBeenCalled());
+  expect(savedFilters()).toEqual({ cluster: 'prod', region: 'eu' });
+  await waitFor(() => expect(screen.queryByLabelText('Label 3 name')).not.toBeInTheDocument());
+});
+
+test('removing the last label clears the filter', async () => {
+  asUser({ isProjectAdmin: true });
+  (projectsApi.get as jest.Mock).mockResolvedValue({ ...project, metricsLabelFilters: { cluster: 'prod' } });
+  await renderLoaded();
+  await userEvent.click(screen.getByRole('button', { name: 'Remove label 1' }));
+  await save();
+  await waitFor(() => expect(projectsApi.update).toHaveBeenCalled());
+  expect(savedFilters()).toEqual({});
+});
+
+test('a label without a value is named and nothing is saved', async () => {
+  asUser({ isProjectAdmin: true });
+  await renderLoaded();
+  await userEvent.click(screen.getByRole('button', { name: /add label/i }));
+  await userEvent.type(screen.getByLabelText('Label 1 name'), 'cluster');
+  await save();
+  expect(await screen.findByText('Enter a value for the label "cluster".')).toBeInTheDocument();
+  expect(projectsApi.update).not.toHaveBeenCalled();
+});
+
+test('a connection that works with a filter that matches nothing shows the warning', async () => {
+  asUser({ isProjectAdmin: true });
+  (metricsApi.testConnection as jest.Mock).mockResolvedValue({ ok: true, warning: 'No Envoy metrics match the label filter.' });
+  await renderLoaded();
+  await userEvent.click(screen.getByRole('button', { name: /test connection/i }));
+  expect(await screen.findByRole('status')).toHaveTextContent('Connected. No Envoy metrics match the label filter.');
+});
