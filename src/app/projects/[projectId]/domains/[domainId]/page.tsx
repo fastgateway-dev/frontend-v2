@@ -29,8 +29,14 @@ function DnsTargetRow({ value, label }: { value: string; label: string }) {
   return (
     <div className="flex items-center justify-between gap-2">
       <span className="font-mono text-sm text-gray-900 break-all">{label}</span>
-      <Button variant="secondary" size="sm" onClick={handleCopy} className="flex-shrink-0">
-        {copied ? 'Copied' : 'Copy'}
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={handleCopy}
+        className="flex-shrink-0"
+        aria-label={copied ? `Copied ${value}` : `Copy ${value}`}
+      >
+        <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
       </Button>
     </div>
   );
@@ -81,7 +87,6 @@ export default function DomainDetailPage() {
 
   const loadData = async () => {
     // Not awaited: a failure here must not reject the page load.
-    setEntrypoint({ state: 'loading' });
     domainsApi.getEntrypoint(projectId, domainId)
       .then((data) => setEntrypoint({ state: 'loaded', data }))
       .catch((error) => setEntrypoint(entrypointFetchError(error)));
