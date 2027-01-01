@@ -127,6 +127,8 @@ export function L4RouteForm({ projectId, streamId, routeId }: Props) {
   const transport = protocol === 'udp' ? 'UDP' : 'TCP';
   const { capabilities, fetchFailed } = useProjectCapabilities(projectId);
   const ipGate = clientIPRulesGate(protocol, capabilities, fetchFailed);
+  // The server gates clientIPRules as one value, so both lists share one control.
+  const ipControl = gatedControl(ipGate, policy.ipAllow.trim() !== '' || policy.ipDeny.trim() !== '');
 
   // The stream's claimed ports on this protocol that no other route uses: not on
   // a route row, not held by another route's pending approval or latest deployed
@@ -229,6 +231,11 @@ export function L4RouteForm({ projectId, streamId, routeId }: Props) {
   };
 
   const patchPolicy = (patch: Partial<L4PolicyForm>) => setPolicy((p) => ({ ...p, ...patch }));
+
+  const clearClientIPRules = () => {
+    patchPolicy({ ipAllow: '', ipDeny: '' });
+    setFormErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== 'ipAllow' && k !== 'ipDeny')));
+  };
 
   const validateAll = () =>
     mergeTabErrors(
@@ -682,37 +689,28 @@ export function L4RouteForm({ projectId, streamId, routeId }: Props) {
                       direct peer: if a load balancer in front of the gateway rewrites source addresses, use
                       externalTrafficPolicy: Local or proxy protocol.
                     </p>
-                    {IP_RULE_LISTS.map(({ field, label }) => {
-                      const control = gatedControl(ipGate, policy[field].trim() !== '');
-                      return (
-                        <div key={field}>
-                          <label htmlFor={field} className="block text-sm font-medium text-gray-700 mb-1">
-                            {label}
-                          </label>
-                          <textarea
-                            id={field}
-                            rows={3}
-                            className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm font-mono disabled:bg-gray-100 read-only:bg-gray-100"
-                            value={policy[field]}
-                            onChange={(e) => patchPolicy({ [field]: e.target.value })}
-                            disabled={control === 'disabled'}
-                            readOnly={control === 'clear-only'}
-                          />
-                          {control === 'clear-only' && (
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              className="mt-1"
-                              onClick={() => patchPolicy({ [field]: '' })}
-                            >
-                              Clear
-                            </Button>
-                          )}
-                          {formErrors[field] && <p className="text-sm text-red-600">{formErrors[field]}</p>}
-                        </div>
-                      );
-                    })}
+                    {IP_RULE_LISTS.map(({ field, label }) => (
+                      <div key={field}>
+                        <label htmlFor={field} className="block text-sm font-medium text-gray-700 mb-1">
+                          {label}
+                        </label>
+                        <textarea
+                          id={field}
+                          rows={3}
+                          className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm font-mono disabled:bg-gray-100 read-only:bg-gray-100"
+                          value={policy[field]}
+                          onChange={(e) => patchPolicy({ [field]: e.target.value })}
+                          disabled={ipControl === 'disabled'}
+                          readOnly={ipControl === 'clear-only'}
+                        />
+                        {formErrors[field] && <p className="text-sm text-red-600">{formErrors[field]}</p>}
+                      </div>
+                    ))}
+                    {ipControl === 'clear-only' && (
+                      <Button type="button" variant="secondary" size="sm" onClick={clearClientIPRules}>
+                        Clear client IP rules
+                      </Button>
+                    )}
                   </section>
                 </div>
               </TabsContent>

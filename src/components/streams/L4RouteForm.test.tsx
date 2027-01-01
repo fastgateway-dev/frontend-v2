@@ -559,20 +559,36 @@ describe('client IP rules', () => {
     expect(body.config.clientIPRules).toEqual(RULES);
   });
 
-  test('Clear removes a saved UDP list without the capability', async () => {
+  test('Clear removes both saved UDP lists as one value without the capability', async () => {
     capabilityOff();
     (streamsApi.getRoute as jest.Mock).mockResolvedValue(UDP_ROUTE);
     (streamsApi.updateRoute as jest.Mock).mockResolvedValue({ id: 'r1' });
     await renderEdit();
-    const clear = () => within(screen.getByTestId('client-ip-rules')).getAllByRole('button', { name: 'Clear' });
-    fireEvent.click(clear()[0]);
-    expect(allowed()).toHaveValue('');
-    expect(allowed()).toBeDisabled();
-    expect(denied()).toHaveValue('10.1.0.0/16');
-    expect(clear()).toHaveLength(1);
+    const section = within(screen.getByTestId('client-ip-rules'));
+    expect(section.getAllByRole('button', { name: 'Clear client IP rules' })).toHaveLength(1);
+    expect(section.queryByRole('button', { name: 'Clear' })).not.toBeInTheDocument();
+    fireEvent.click(section.getByRole('button', { name: 'Clear client IP rules' }));
+    for (const box of [allowed(), denied()]) {
+      expect(box).toHaveValue('');
+      expect(box).toBeDisabled();
+    }
     await submitFromPreview('Save Changes');
     const [, , , body] = (streamsApi.updateRoute as jest.Mock).mock.calls[0];
-    expect(body.config.clientIPRules).toEqual({ deny: ['10.1.0.0/16'] });
+    expect('clientIPRules' in body.config).toBe(false);
+  });
+
+  test('Clear also removes the list errors', async () => {
+    capabilityOff();
+    (streamsApi.getRoute as jest.Mock).mockResolvedValue({
+      ...UDP_ROUTE,
+      config: { ...UDP_ROUTE.config, clientIPRules: { allow: ['nope'] } },
+    });
+    await renderEdit();
+    await submitFromPreview('Save Changes');
+    expect(screen.getByText('"nope" is not an IP address or CIDR')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear client IP rules' }));
+    expect(screen.queryByText('"nope" is not an IP address or CIDR')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tab-error-policy')).not.toBeInTheDocument();
   });
 
   test('a new TCP route sends the typed rules', async () => {
