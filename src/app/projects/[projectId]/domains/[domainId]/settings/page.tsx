@@ -104,6 +104,7 @@ export default function DomainSettingsPage() {
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [saveWarnings, setSaveWarnings] = useState<string[]>([]);
   const saveWarningsRef = useRef<HTMLDivElement>(null);
+  const settingsErrorRef = useRef<HTMLDivElement>(null);
   const [domainSettings, setDomainSettings] = useState<DomainSettings | null>(null);
 
   // TLS Certificate (domain-level Gateway listener secret) state.
@@ -270,6 +271,12 @@ export default function DomainSettingsPage() {
       saveWarningsRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
     }
   }, [saveWarnings]);
+
+  useEffect(() => {
+    if (settingsError) {
+      settingsErrorRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    }
+  }, [settingsError]);
 
   // A certificate applies when a bound listener terminates TLS. Uses the
   // domain's template listeners; if the template could not be loaded, fall
@@ -983,6 +990,17 @@ export default function DomainSettingsPage() {
       const response = await domainsApi.updateSettings(projectId, domainId, input);
       if (response?.warnings?.length) {
         setSaveWarnings(response.warnings);
+        // The page stays open, so the manifests must catch up with the save.
+        const yamls = await domainsApi.getYamls(projectId, domainId).catch(() => null);
+        if (yamls) {
+          setGatewayYaml(yamls.gatewayYaml || '');
+          setClientTrafficPolicyYaml(yamls.clientTrafficPolicyYaml || '');
+          setBackendTrafficPolicyYaml(yamls.backendTrafficPolicyYaml || '');
+          setEnvoyExtensionPolicyYaml(yamls.envoyExtensionPolicyYaml || '');
+        }
+        setProposedClientTrafficPolicyYaml('');
+        setProposedBackendTrafficPolicyYaml('');
+        setProposedEnvoyExtensionPolicyYaml('');
       } else {
         router.push(`/projects/${projectId}/domains/${domainId}`);
       }
@@ -1144,7 +1162,7 @@ export default function DomainSettingsPage() {
               )}
 
               {settingsError && (
-                <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-md text-red-700 text-sm">
+                <div ref={settingsErrorRef} className="mb-4 p-3 bg-red-50 border border-red-200 rounded-md text-red-700 text-sm">
                   {settingsError}
                 </div>
               )}
@@ -1615,13 +1633,6 @@ export default function DomainSettingsPage() {
                                 </div>
                               </div>
         
-                              <div className="p-3 rounded-lg">
-                                <label htmlFor="tlsCurves" className="block text-xs font-medium text-gray-600 mb-1">ECDH curves (comma-separated, in order of preference)</label>
-                                <input type="text" id="tlsCurves" className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm" placeholder="X25519MLKEM768, X25519, P-256" value={tlsCurves} onChange={(e) => setTlsCurves(e.target.value)} />
-                                <p className="text-xs text-gray-500 mt-1">{ECDH_CURVES_HELP}</p>
-                                {curveHint && <p className="text-xs text-amber-600 mt-1">{curveHint}</p>}
-                              </div>
-        
                               {(tlsProfile === 'compatible') && (
                                 <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
                                   <div className="flex items-start gap-2">
@@ -1630,6 +1641,13 @@ export default function DomainSettingsPage() {
                                   </div>
                                 </div>
                               )}
+        
+                              <div className="p-3 rounded-lg">
+                                <label htmlFor="tlsCurves" className="block text-xs font-medium text-gray-600 mb-1">ECDH curves (comma-separated, in order of preference)</label>
+                                <input type="text" id="tlsCurves" className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm" placeholder="X25519MLKEM768, X25519, P-256" value={tlsCurves} onChange={(e) => setTlsCurves(e.target.value)} />
+                                <p className="text-xs text-gray-500 mt-1">{ECDH_CURVES_HELP}</p>
+                                {curveHint && <p className="text-xs text-amber-600 mt-1">{curveHint}</p>}
+                              </div>
         
                               {tlsProfile === 'custom' && (
                                 <div className="p-3 rounded-lg space-y-4">
