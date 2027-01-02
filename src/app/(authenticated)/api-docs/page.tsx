@@ -43,6 +43,9 @@ export default function ApiDocsPage() {
           withDefaultFonts: false,
           theme: 'default',
           telemetry: false,
+          // On local host names Scalar otherwise adds its own toolbar, sign-up popup and AI agent.
+          showDeveloperTools: 'never',
+          agent: { disabled: true },
         }}
       />
     </div>
