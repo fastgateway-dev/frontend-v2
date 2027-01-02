@@ -1466,6 +1466,8 @@ export interface WafPolicyConfig {
   customDirectives?: string[];
   /** Unset means 'Policy': the route has its own Wasm VM. 'Namespace' needs Envoy Gateway 1.10. */
   vmSharingScope?: 'Policy' | 'Namespace';
+  /** What happens when the WAF can't run. A stored policy without it is 'FailClosed'; a new one gets 'FailOpen'. */
+  failStrategy?: 'FailOpen' | 'FailClosed';
 }
 
 export interface WafPolicy {

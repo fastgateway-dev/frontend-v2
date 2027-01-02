@@ -2591,6 +2591,13 @@ export default function RouteDetailPage() {
                           <dt className="text-gray-500">Anomaly Threshold</dt>
                           <dd className="font-medium">{route.wafPolicy.config.anomalyThreshold ?? 5}</dd>
 
+                          <dt className="text-gray-500">If the WAF can&apos;t run</dt>
+                          <dd className="font-medium">
+                            {route.wafPolicy.config.failStrategy === 'FailOpen'
+                              ? 'Fail open (requests pass unprotected)'
+                              : 'Fail closed (requests get a 5xx error)'}
+                          </dd>
+
                           <dt className="text-gray-500">WAF VM</dt>
                           <dd className="font-medium">
                             {route.wafPolicy.config.vmSharingScope === 'Namespace'
