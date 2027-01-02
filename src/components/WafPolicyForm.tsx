@@ -252,7 +252,8 @@ export default function WafPolicyForm({ value, onChange, disabled, vmSharingGate
               ))}
             </div>
             <p className="text-xs text-gray-500 mt-2">
-              Applies when the WAF fails to load, has an invalid custom directive or crashes.
+              Applies when the WAF fails to load or crashes. It does not cover an invalid custom directive: Envoy
+              then rejects config updates for the whole gateway until the directive is fixed.
             </p>
           </fieldset>
 
