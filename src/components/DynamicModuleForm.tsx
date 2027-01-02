@@ -25,7 +25,8 @@ function isJSON(text: string): boolean {
   }
 }
 
-const FIELD = 'w-full rounded-md border-gray-300 text-sm';
+const FIELD =
+  'w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:bg-gray-100 disabled:cursor-not-allowed';
 const LABEL = 'block text-sm font-medium text-gray-700 mb-1';
 
 export default function DynamicModuleForm({ value, onChange, gate, stoppedSha256, scope, disabled }: DynamicModuleFormProps) {
