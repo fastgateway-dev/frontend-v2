@@ -1409,6 +1409,18 @@ export interface DynamicModuleExtensionConfig {
   config?: string; // JSON config for the module
 }
 
+/** A module on the gateways of a template, or one that an admin stopped there. */
+export interface TemplateDynamicModule {
+  /** Absent for a stopped file that nothing uses any more. */
+  url?: string;
+  sha256: string;
+  stopped: boolean;
+  stoppedBy?: string;
+  stoppedAt?: string;
+  routes: { id: string; domainId: string; name: string }[];
+  domains: { id: string; domainId: string; name: string }[];
+}
+
 /** What the server found when it checked the file for a preview. */
 export interface DynamicModuleCheck {
   sizeBytes?: number;
