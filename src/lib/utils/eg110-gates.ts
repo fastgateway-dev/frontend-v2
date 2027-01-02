@@ -1,6 +1,6 @@
 import type { ProjectCapabilities } from '@/types';
 
-// Gates for the fields that need Envoy Gateway 1.10. The server's 400 stays authoritative.
+// Gates for the fields that need a recent Envoy Gateway, mostly 1.10. The server's 400 stays authoritative.
 
 export type EG110Feature =
   | 'healthCheckOptions'
@@ -8,7 +8,8 @@ export type EG110Feature =
   | 'corsOriginRegex'
   | 'udpClientIPRules'
   | 'wasmVMSharing'
-  | 'mldsaCertificates';
+  | 'mldsaCertificates'
+  | 'dynamicModules';
 
 export interface FeatureGate {
   available: boolean;
@@ -16,6 +17,7 @@ export interface FeatureGate {
 }
 
 export const EG110_NOTE_NEEDS = 'Needs Envoy Gateway 1.10 or later.';
+export const EG18_NOTE_NEEDS = 'Needs Envoy Gateway 1.8 or later.';
 export const EG110_NOTE_UNKNOWN =
   "Couldn't detect the Envoy Gateway version. Check the version bar at the top of the page.";
 
@@ -29,6 +31,7 @@ const CAPABILITY_FIELD = {
   udpClientIPRules: 'udpClientIPRulesAvailable',
   wasmVMSharing: 'wasmVMSharingAvailable',
   mldsaCertificates: 'mldsaCertificatesAvailable',
+  dynamicModules: 'dynamicModulesAvailable',
 } as const satisfies Record<EG110Feature, keyof ProjectCapabilities>;
 
 /** `caps` is null while loading, or after a failed fetch when `fetchFailed` is true. */
@@ -43,9 +46,10 @@ export function featureGate(
   if (caps[CAPABILITY_FIELD[feature]] === true) {
     return OPEN_GATE;
   }
+  const needs = feature === 'dynamicModules' ? EG18_NOTE_NEEDS : EG110_NOTE_NEEDS;
   return {
     available: false,
-    note: caps.envoyGatewayVersionKnown === true ? EG110_NOTE_NEEDS : EG110_NOTE_UNKNOWN,
+    note: caps.envoyGatewayVersionKnown === true ? needs : EG110_NOTE_UNKNOWN,
   };
 }
 

@@ -1,5 +1,5 @@
 import apiClient from './client';
-import type { DomainTemplate, CreateDomainTemplateInput, PaginatedResponse, DomainTemplateManifests, DomainTemplatePreviewResult, DomainTemplateCreatePreviewResult, Domain, StreamEntrypoint } from '@/types';
+import type { DomainTemplate, CreateDomainTemplateInput, PaginatedResponse, DomainTemplateManifests, DomainTemplatePreviewResult, DomainTemplateCreatePreviewResult, Domain, StreamEntrypoint, TemplateDynamicModule } from '@/types';
 
 export const domainTemplatesApi = {
   list: async (projectId: string, page = 1, limit = 20, capability?: 'domain' | 'stream'): Promise<PaginatedResponse<DomainTemplate>> => {
@@ -93,5 +93,20 @@ export const domainTemplatesApi = {
       `/projects/${projectId}/domain-templates/${domainTemplateId}/entrypoint`
     );
     return response.data;
+  },
+
+  listDynamicModules: async (projectId: string, domainTemplateId: string): Promise<TemplateDynamicModule[]> => {
+    const response = await apiClient.get<{ data: TemplateDynamicModule[] }>(
+      `/projects/${projectId}/domain-templates/${domainTemplateId}/dynamic-modules`
+    );
+    return response.data.data;
+  },
+
+  stopDynamicModule: async (projectId: string, domainTemplateId: string, sha256: string): Promise<void> => {
+    await apiClient.post(`/projects/${projectId}/domain-templates/${domainTemplateId}/dynamic-modules/${sha256}/stop`);
+  },
+
+  allowDynamicModule: async (projectId: string, domainTemplateId: string, sha256: string): Promise<void> => {
+    await apiClient.post(`/projects/${projectId}/domain-templates/${domainTemplateId}/dynamic-modules/${sha256}/allow`);
   },
 };

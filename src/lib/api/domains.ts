@@ -1,5 +1,5 @@
 import apiClient from './client';
-import type { Domain, DomainEntrypoint, CreateDomainInput, PaginatedResponse, DomainSettings, UpdateDomainSettingsInput, UpdateDomainSettingsResponse, AIReviewResult, ListTLSSecretsResponse } from '@/types';
+import type { DynamicModuleCheck, Domain, DomainEntrypoint, CreateDomainInput, PaginatedResponse, DomainSettings, UpdateDomainSettingsInput, UpdateDomainSettingsResponse, AIReviewResult, ListTLSSecretsResponse } from '@/types';
 
 export interface DomainYAMLs {
   gatewayYaml: string;
@@ -16,6 +16,7 @@ export interface DomainSettingsPreviewResult {
   proposedBackendTrafficPolicyYaml?: string;
   currentEnvoyExtensionPolicyYaml?: string;
   proposedEnvoyExtensionPolicyYaml?: string;
+  dynamicModuleCheck?: DynamicModuleCheck;
   aiReview?: AIReviewResult;
 }
 

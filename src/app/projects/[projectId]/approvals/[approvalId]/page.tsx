@@ -10,6 +10,7 @@ import type { ApprovalRequest, ApprovalStage, ApprovalDiff } from '@/types';
 import { approvalContextLabel, diffSectionTitles } from '@/lib/utils/approval-labels';
 import { YamlDiffViewer } from '@/components/features/yaml-diff-viewer';
 import { AIReviewCard } from '@/components/features/ai-review-card';
+import { DYNAMIC_MODULE_RISKS, DynamicModuleDetails } from '@/components/DynamicModuleDetails';
 import { CommentFeed } from '@/components/features/comment-feed';
 
 export default function ApprovalReviewPage() {
@@ -199,6 +200,8 @@ export default function ApprovalReviewPage() {
 
   const contextLabel = approvalContextLabel(approval);
   const titles = diffSectionTitles(diffData?.routeKind);
+  const dynamicModule = approval.action === 'delete' ? undefined : approval.configSnapshot?.envoyExtensionPolicy?.dynamicModule;
+  const currentModule = approval.previousConfig?.envoyExtensionPolicy?.dynamicModule;
 
   return (
     <div className="p-8 max-w-5xl mx-auto">
@@ -346,6 +349,25 @@ export default function ApprovalReviewPage() {
                 proposedYaml={diffData.proposedBackendTrafficPolicyYaml || ''}
                 mode={getResourceDiffMode(diffData.currentBackendTrafficPolicyYaml, diffData.proposedBackendTrafficPolicyYaml)}
               />
+            </CardContent>
+          </Card>
+        )}
+
+        {/* The manifests only hold a name that FastGateway gave the file */}
+        {dynamicModule && (
+          <Card>
+            <CardContent className="pt-6 space-y-4">
+              <h2 className="text-lg font-semibold text-gray-900">Dynamic Module</h2>
+              <ul className="p-3 pl-7 list-disc space-y-1 bg-yellow-50 border border-yellow-200 rounded-md text-sm text-yellow-800">
+                {DYNAMIC_MODULE_RISKS.map((risk) => <li key={risk}>{risk}</li>)}
+              </ul>
+              <DynamicModuleDetails module={dynamicModule} />
+              {currentModule && (currentModule.url !== dynamicModule.url || currentModule.sha256 !== dynamicModule.sha256) && (
+                <div className="space-y-2">
+                  <h3 className="text-sm font-semibold text-gray-700">Current file</h3>
+                  <DynamicModuleDetails module={{ url: currentModule.url, sha256: currentModule.sha256 }} />
+                </div>
+              )}
             </CardContent>
           </Card>
         )}

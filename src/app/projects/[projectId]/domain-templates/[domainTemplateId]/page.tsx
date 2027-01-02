@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Pencil, Trash2, Server, Globe, Network } from 'lucide-react';
 import { Button, Card, CardContent, Badge, Tabs, TabsList, TabsTrigger, TabsContent, Modal, Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '@/components/ui';
+import { DynamicModulesCard } from '@/components/templates/DynamicModulesCard';
 import { AccessLogsCard } from '@/components/observability/AccessLogsCard';
 import { TracingCard } from '@/components/observability/TracingCard';
 import { MetricsTuningCard } from '@/components/observability/MetricsTuningCard';
@@ -187,6 +188,12 @@ export default function DomainTemplateDetailPage() {
           </CardContent>
         </Card>
       )}
+
+      <DynamicModulesCard
+        projectId={projectId}
+        templateId={domainTemplateId}
+        canManage={Boolean(permissions?.isOwner || permissions?.isProjectAdmin)}
+      />
 
       {/* 3 Tabs: Overview, Manifests, Domains */}
       <Tabs defaultValue="overview">

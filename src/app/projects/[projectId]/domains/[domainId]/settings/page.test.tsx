@@ -415,3 +415,38 @@ describe('HTTP/3 with an ML-DSA server certificate', () => {
     expect(getCertificate).not.toHaveBeenCalled();
   });
 });
+
+describe('dynamic module', () => {
+  const dynamicModule = { url: 'https://example.com/m.so', sha256: 'a'.repeat(64) };
+  const open = async (settings: object) => {
+    getCapabilities.mockResolvedValue({ dynamicModulesAvailable: true, envoyGatewayVersionKnown: true });
+    getSettings.mockResolvedValue({ extensionPolicy: { dynamicModule }, ...settings });
+    render(<DomainSettingsPage />);
+    fireEvent.click(await screen.findByText('Dynamic Module'));
+    await waitFor(() => expect(screen.getByLabelText(/^URL/)).toBeEnabled());
+  };
+
+  test('is kept on save and says that it goes live without approval', async () => {
+    updateSettings.mockResolvedValue({});
+    await open({});
+    expect(screen.getByText(/live as soon as you save, without approval/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalled());
+    expect(updateSettings.mock.calls[0][2].extensionPolicy).toEqual({ dynamicModule });
+  });
+
+  test('the preview shows the check', async () => {
+    (domainsApi.previewSettings as jest.Mock).mockResolvedValueOnce({ dynamicModuleCheck: { sizeBytes: 2097152, arch: 'arm64' } });
+    await open({ dynamicModuleStopped: true });
+    expect(screen.getByText('Stopped by an admin')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /Manifests/ }));
+    expect(await screen.findByText(/2\.0 MiB/)).toHaveTextContent('arm64');
+  });
+
+  test('the preview says why the server refuses the module', async () => {
+    (domainsApi.previewSettings as jest.Mock).mockRejectedValueOnce({ response: { status: 400, data: { error: 'The checksum is wrong.' } } });
+    await open({});
+    fireEvent.click(screen.getByRole('tab', { name: /Manifests/ }));
+    expect(await screen.findByText('The checksum is wrong.')).toBeInTheDocument();
+  });
+});

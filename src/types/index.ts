@@ -540,6 +540,10 @@ export interface DomainSettings {
   settings?: DomainSettingsConfig;
   backendTrafficPolicy?: BackendTrafficPolicyConfig;
   extensionPolicy?: EnvoyExtensionPolicyConfig;
+  /** An admin stopped the domain's dynamic module. */
+  dynamicModuleStopped?: boolean;
+  /** Routes with their own extensions or WAF, so without the domain's dynamic module. */
+  routesSkippingDynamicModule?: { id: string; name: string }[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -1394,6 +1398,35 @@ export interface EnvoyExtensionPolicyConfig {
   lua?: LuaExtensionConfig;
   wasm?: WasmExtensionConfig;
   extProc?: ExtProcExtensionConfig;
+  dynamicModule?: DynamicModuleExtensionConfig;
+}
+
+/** A shared library (.so) that Envoy downloads and runs. */
+export interface DynamicModuleExtensionConfig {
+  url: string;
+  sha256: string;
+  filterName?: string;
+  config?: string; // JSON config for the module
+}
+
+/** A module on the gateways of a template, or one that an admin stopped there. */
+export interface TemplateDynamicModule {
+  /** Absent for a stopped file that nothing uses any more. */
+  url?: string;
+  sha256: string;
+  stopped: boolean;
+  stoppedBy?: string;
+  stoppedAt?: string;
+  routes: { id: string; domainId: string; name: string }[];
+  domains: { id: string; domainId: string; name: string }[];
+}
+
+/** What the server found when it checked the file for a preview. */
+export interface DynamicModuleCheck {
+  sizeBytes?: number;
+  arch?: string;
+  /** Set when it couldn't check the file. */
+  warning?: string;
 }
 
 export interface LuaExtensionConfig {
@@ -1454,6 +1487,8 @@ export interface EnvoyExtensionPolicy {
   routeId: string;
   projectId: string;
   config: EnvoyExtensionPolicyConfig;
+  /** An admin stopped the dynamic module. */
+  dynamicModuleStopped?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -1490,6 +1525,7 @@ export interface ProjectCapabilities {
   corsOriginRegexAvailable?: boolean;
   udpClientIPRulesAvailable?: boolean;
   wasmVMSharingAvailable?: boolean;
+  dynamicModulesAvailable?: boolean;
   mldsaCertificatesAvailable?: boolean;
   envoyGatewayVersionKnown?: boolean;
 }
@@ -1621,8 +1657,8 @@ export interface ApprovalRequest {
   route?: Route;
   entityType?: 'route' | 'client_attachment' | 'certificate';
   action: ApprovalAction;
-  configSnapshot?: RouteConfig;
-  previousConfig?: RouteConfig;
+  configSnapshot?: RouteConfig & { envoyExtensionPolicy?: EnvoyExtensionPolicyConfig };
+  previousConfig?: RouteConfig & { envoyExtensionPolicy?: EnvoyExtensionPolicyConfig };
   submittedBy: string;
   submitter?: User;
   reviewedBy?: string;

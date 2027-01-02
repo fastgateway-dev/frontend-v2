@@ -1,5 +1,5 @@
 import apiClient from './client';
-import type { Route, RouteWithWarnings, CreateRouteInput, RouteConfig, PaginatedResponse, CORSFilter, SecurityPolicyInput, BackendTrafficPolicyInput, EffectiveIPEntry, EnvoyExtensionPolicyConfig, WafPolicyConfig, AIReviewResult, RouteMatch, ConflictResult } from '@/types';
+import type { Route, RouteWithWarnings, CreateRouteInput, RouteConfig, PaginatedResponse, CORSFilter, SecurityPolicyInput, BackendTrafficPolicyInput, EffectiveIPEntry, DynamicModuleCheck, EnvoyExtensionPolicyConfig, WafPolicyConfig, AIReviewResult, RouteMatch, ConflictResult } from '@/types';
 
 export const routesApi = {
   list: async (
@@ -118,8 +118,8 @@ export const routesApi = {
     projectId: string,
     domainId: string,
     data: CreateRouteInput & { securityPolicy?: { cors?: CORSFilter }; backendTrafficPolicy?: BackendTrafficPolicyInput; extensionPolicy?: EnvoyExtensionPolicyConfig }
-  ): Promise<{ proposedYaml: string; proposedSecurityPolicyYaml?: string; proposedBackendTrafficPolicyYaml?: string; proposedEnvoyExtensionPolicyYaml?: string; proposedBackendYaml?: string; proposedHttpRouteFilterYaml?: string; proposedConfigMapYaml?: string }> => {
-    const response = await apiClient.post<{ proposedYaml: string; proposedSecurityPolicyYaml?: string; proposedBackendTrafficPolicyYaml?: string; proposedEnvoyExtensionPolicyYaml?: string; proposedBackendYaml?: string; proposedHttpRouteFilterYaml?: string; proposedConfigMapYaml?: string }>(
+  ): Promise<{ proposedYaml: string; proposedSecurityPolicyYaml?: string; proposedBackendTrafficPolicyYaml?: string; proposedEnvoyExtensionPolicyYaml?: string; proposedBackendYaml?: string; proposedHttpRouteFilterYaml?: string; proposedConfigMapYaml?: string; dynamicModuleCheck?: DynamicModuleCheck }> => {
+    const response = await apiClient.post<{ proposedYaml: string; proposedSecurityPolicyYaml?: string; proposedBackendTrafficPolicyYaml?: string; proposedEnvoyExtensionPolicyYaml?: string; proposedBackendYaml?: string; proposedHttpRouteFilterYaml?: string; proposedConfigMapYaml?: string; dynamicModuleCheck?: DynamicModuleCheck }>(
       `/projects/${projectId}/domains/${domainId}/routes/preview`,
       data
     );
@@ -131,8 +131,8 @@ export const routesApi = {
     domainId: string,
     routeId: string,
     data: { description?: string; config: RouteConfig; securityPolicy?: SecurityPolicyInput; backendTrafficPolicy?: BackendTrafficPolicyInput; extensionPolicy?: EnvoyExtensionPolicyConfig; wafPolicy?: WafPolicyConfig }
-  ): Promise<{ currentYaml: string; proposedYaml: string; currentSecurityPolicyYaml?: string; proposedSecurityPolicyYaml?: string; currentBackendTrafficPolicyYaml?: string; proposedBackendTrafficPolicyYaml?: string; currentEnvoyExtensionPolicyYaml?: string; proposedEnvoyExtensionPolicyYaml?: string; currentBackendYaml?: string; proposedBackendYaml?: string; currentHttpRouteFilterYaml?: string; proposedHttpRouteFilterYaml?: string; currentConfigMapYaml?: string; proposedConfigMapYaml?: string }> => {
-    const response = await apiClient.post<{ currentYaml: string; proposedYaml: string; currentSecurityPolicyYaml?: string; proposedSecurityPolicyYaml?: string; currentBackendTrafficPolicyYaml?: string; proposedBackendTrafficPolicyYaml?: string; currentEnvoyExtensionPolicyYaml?: string; proposedEnvoyExtensionPolicyYaml?: string; currentBackendYaml?: string; proposedBackendYaml?: string; currentHttpRouteFilterYaml?: string; proposedHttpRouteFilterYaml?: string; currentConfigMapYaml?: string; proposedConfigMapYaml?: string }>(
+  ): Promise<{ currentYaml: string; proposedYaml: string; currentSecurityPolicyYaml?: string; proposedSecurityPolicyYaml?: string; currentBackendTrafficPolicyYaml?: string; proposedBackendTrafficPolicyYaml?: string; currentEnvoyExtensionPolicyYaml?: string; proposedEnvoyExtensionPolicyYaml?: string; currentBackendYaml?: string; proposedBackendYaml?: string; currentHttpRouteFilterYaml?: string; proposedHttpRouteFilterYaml?: string; currentConfigMapYaml?: string; proposedConfigMapYaml?: string; dynamicModuleCheck?: DynamicModuleCheck }> => {
+    const response = await apiClient.post<{ currentYaml: string; proposedYaml: string; currentSecurityPolicyYaml?: string; proposedSecurityPolicyYaml?: string; currentBackendTrafficPolicyYaml?: string; proposedBackendTrafficPolicyYaml?: string; currentEnvoyExtensionPolicyYaml?: string; proposedEnvoyExtensionPolicyYaml?: string; currentBackendYaml?: string; proposedBackendYaml?: string; currentHttpRouteFilterYaml?: string; proposedHttpRouteFilterYaml?: string; currentConfigMapYaml?: string; proposedConfigMapYaml?: string; dynamicModuleCheck?: DynamicModuleCheck }>(
       `/projects/${projectId}/domains/${domainId}/routes/${routeId}/preview`,
       data
     );

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { ArrowLeft, Plus, Route as RouteIcon, Rocket, Info, Search, Shield, Globe } from 'lucide-react';
 import { Button, Card, CardContent, Badge, Tabs, TabsList, TabsTrigger, TabsContent, Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '@/components/ui';
 import { domainsApi, routesApi, permissionsApi, projectsApi } from '@/lib/api';
+import { DynamicModuleDetails } from '@/components/DynamicModuleDetails';
 import { LogsTab } from '@/components/logs/LogsTab';
 import { MetricsTab } from '@/components/metrics/MetricsTab';
 import { NewRouteModal } from '@/components/NewRouteModal';
@@ -949,6 +950,32 @@ export default function DomainDetailPage() {
                                       {renderValue('Namespace', ext.extProc.backendRef?.namespace)}
                                       {renderValue('Port', ext.extProc.backendRef?.port)}
                                       {renderValue('Fail Open', ext.extProc.failOpen)}
+                                    </div>
+                                  </AccordionContent>
+                                </AccordionItem>
+                              )}
+                              {ext.dynamicModule && (
+                                <AccordionItem value="ext-dynamic-module">
+                                  <AccordionTrigger value="ext-dynamic-module" badge={<Badge variant="success">Configured</Badge>}>
+                                    Dynamic Module
+                                  </AccordionTrigger>
+                                  <AccordionContent value="ext-dynamic-module">
+                                    <div className="p-3 space-y-3">
+                                      <DynamicModuleDetails module={ext.dynamicModule} stopped={domainSettings?.dynamicModuleStopped} />
+                                      {!!domainSettings?.routesSkippingDynamicModule?.length && (
+                                        <div className="text-sm text-gray-700">
+                                          <p>The module doesn&apos;t run on these routes, because they have their own extensions or WAF:</p>
+                                          <ul className="mt-1 pl-5 list-disc">
+                                            {domainSettings.routesSkippingDynamicModule.map((r) => (
+                                              <li key={r.id}>
+                                                <Link href={`/projects/${projectId}/domains/${domainId}/routes/${r.id}`} className="text-primary-600 hover:underline">
+                                                  {r.name}
+                                                </Link>
+                                              </li>
+                                            ))}
+                                          </ul>
+                                        </div>
+                                      )}
                                     </div>
                                   </AccordionContent>
                                 </AccordionItem>

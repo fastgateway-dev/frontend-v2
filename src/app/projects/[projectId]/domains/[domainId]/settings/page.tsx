@@ -46,7 +46,10 @@ import ResponseOverrideForm from '@/components/ResponseOverrideForm';
 import LuaExtensionForm from '@/components/LuaExtensionForm';
 import WasmExtensionForm from '@/components/WasmExtensionForm';
 import ExtProcExtensionForm from '@/components/ExtProcExtensionForm';
-import type { Domain, DomainTemplate, DomainSettings, TLSProfile, TLSSecretInfo, ManagedCertificate, MTLSCACert, MTLSSANEntry, AIReviewResult, AIChatContext, CompressionType, LoadBalancerType, ConsistentHashType, RetryConfig, RetryOn, PerRetryPolicy, BackOffPolicy, CircuitBreakerConfig, RequestBufferConfig, ResponseOverrideRule, BTPTimeoutConfig, BackendTrafficPolicyConfig, EnvoyExtensionPolicyConfig, LuaExtensionConfig, WasmExtensionConfig, ExtProcExtensionConfig, DomainDNSRecord, DNSRecordType, DNSRecordInput, DNSHostedZone, DNSProviderCredential } from '@/types';
+import DynamicModuleForm from '@/components/DynamicModuleForm';
+import { DynamicModuleCheckNote } from '@/components/DynamicModuleDetails';
+import { buildExtensionPolicy as buildExtensionPolicyFrom } from '@/lib/utils/extension-policy';
+import type { Domain, DomainTemplate, DomainSettings, TLSProfile, TLSSecretInfo, ManagedCertificate, MTLSCACert, MTLSSANEntry, AIReviewResult, AIChatContext, CompressionType, LoadBalancerType, ConsistentHashType, RetryConfig, RetryOn, PerRetryPolicy, BackOffPolicy, CircuitBreakerConfig, RequestBufferConfig, ResponseOverrideRule, BTPTimeoutConfig, BackendTrafficPolicyConfig, EnvoyExtensionPolicyConfig, LuaExtensionConfig, WasmExtensionConfig, ExtProcExtensionConfig, DynamicModuleExtensionConfig, DynamicModuleCheck, DomainDNSRecord, DNSRecordType, DNSRecordInput, DNSHostedZone, DNSProviderCredential } from '@/types';
 
 // TLS Profile presets
 const TLS_PROFILES: Record<TLSProfile, { label: string; description: string; minVersion: string; maxVersion: string; ciphers: string[] }> = {
@@ -264,6 +267,10 @@ export default function DomainSettingsPage() {
   const [luaExtension, setLuaExtension] = useState<LuaExtensionConfig | undefined>(undefined);
   const [wasmExtension, setWasmExtension] = useState<WasmExtensionConfig | undefined>(undefined);
   const [extProcExtension, setExtProcExtension] = useState<ExtProcExtensionConfig | undefined>(undefined);
+  const [dynamicModule, setDynamicModule] = useState<DynamicModuleExtensionConfig | undefined>(undefined);
+  const [stoppedModuleSha256, setStoppedModuleSha256] = useState<string | undefined>(undefined);
+  const [dynamicModuleCheck, setDynamicModuleCheck] = useState<DynamicModuleCheck | undefined>(undefined);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   const [isAddingCA, setIsAddingCA] = useState(false);
   const [newCAName, setNewCAName] = useState('');
@@ -733,6 +740,8 @@ export default function DomainSettingsPage() {
 
     // Extension Policy
     const ext = settingsData?.extensionPolicy;
+    setDynamicModule(ext?.dynamicModule);
+    setStoppedModuleSha256(settingsData?.dynamicModuleStopped ? ext?.dynamicModule?.sha256 : undefined);
     if (ext) {
       setLuaExtension(ext.lua);
       setWasmExtension(ext.wasm);
@@ -1023,14 +1032,8 @@ export default function DomainSettingsPage() {
     };
   };
 
-  const buildExtensionPolicyConfig = (): EnvoyExtensionPolicyConfig | undefined => {
-    if (!luaExtension && !wasmExtension && !extProcExtension) return undefined;
-    return {
-      ...(luaExtension && { lua: luaExtension }),
-      ...(wasmExtension && { wasm: wasmExtension }),
-      ...(extProcExtension && { extProc: extProcExtension }),
-    };
-  };
+  const buildExtensionPolicyConfig = () =>
+    buildExtensionPolicyFrom({ lua: luaExtension, wasm: wasmExtension, extProc: extProcExtension, dynamicModule });
 
   const handleSaveSettings = async () => {
     setIsSavingSettings(true);
@@ -1097,6 +1100,7 @@ export default function DomainSettingsPage() {
   };
 
   const loadPreviewDiff = async () => {
+    setPreviewError(null);
     try {
       const input = buildSettingsInput();
       const result = await domainsApi.previewSettings(projectId, domainId, {
@@ -1105,8 +1109,12 @@ export default function DomainSettingsPage() {
       setProposedClientTrafficPolicyYaml(result.proposedClientTrafficPolicyYaml || '');
       setProposedBackendTrafficPolicyYaml(result.proposedBackendTrafficPolicyYaml || '');
       setProposedEnvoyExtensionPolicyYaml(result.proposedEnvoyExtensionPolicyYaml || '');
-    } catch {
-      // non-critical
+      setDynamicModuleCheck(result.dynamicModuleCheck);
+    } catch (error: unknown) {
+      const err = error as { response?: { status?: number; data?: { error?: string } } };
+      setDynamicModuleCheck(undefined);
+      // Saving would be refused too. Other failures only cost the preview.
+      if (err.response?.status === 400) setPreviewError(err.response.data?.error || 'These settings are not valid');
     }
   };
 
@@ -1145,6 +1153,7 @@ export default function DomainSettingsPage() {
   const showHttp3MTLSWarning = http3MTLSConflict(http3Enabled, mtlsEnabled);
   const servedCertIsMLDSA = isMLDSA(servedCertId ? managedCerts[servedCertId]?.keyAlgorithm : undefined);
   const typedCertIsMLDSA = isMLDSA(typedCertId ? managedCerts[typedCertId]?.keyAlgorithm : undefined);
+  const dynamicModuleGate = featureGate(capabilities, 'dynamicModules', fetchFailed);
   const mldsaGate = featureGate(capabilities, 'mldsaCertificates', fetchFailed);
   const mldsaControl = mldsaSwitchControl(
     mldsaGate,
@@ -2690,7 +2699,7 @@ export default function DomainSettingsPage() {
                       <div className="p-4 bg-primary-50 border border-primary-200 rounded-lg">
                         <h4 className="text-sm font-medium text-primary-800 mb-1">Envoy Extensions</h4>
                         <p className="text-xs text-primary-600">
-                          Add custom Lua scripts, WebAssembly (Wasm) modules, or external processing (ext-proc) services to extend Envoy&apos;s request/response processing at the domain level.
+                          Add custom Lua scripts, WebAssembly (Wasm) modules, external processing (ext-proc) services, or dynamic modules to extend Envoy&apos;s request/response processing at the domain level.
                         </p>
                       </div>
 
@@ -2757,6 +2766,26 @@ export default function DomainSettingsPage() {
                             </div>
                           </AccordionContent>
                         </AccordionItem>
+
+                        {/* Dynamic Module Section */}
+                        <AccordionItem value="ext-dynamic-module">
+                          <AccordionTrigger
+                            value="ext-dynamic-module"
+                            badge={dynamicModule && <Badge variant="success">Enabled</Badge>}
+                          >
+                            Dynamic Module
+                          </AccordionTrigger>
+                          <AccordionContent value="ext-dynamic-module">
+                            <DynamicModuleForm
+                              value={dynamicModule}
+                              onChange={setDynamicModule}
+                              gate={dynamicModuleGate}
+                              stoppedSha256={stoppedModuleSha256}
+                              scope="domain"
+                              disabled={isSavingSettings}
+                            />
+                          </AccordionContent>
+                        </AccordionItem>
                       </Accordion>
                     </div>
                   </AccordionContent>
@@ -2776,6 +2805,14 @@ export default function DomainSettingsPage() {
 
             {/* Manifests Tab */}
             <TabsContent value="manifests">
+              {previewError && (
+                <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">{previewError}</div>
+              )}
+              {dynamicModuleCheck && (
+                <div className="mb-6">
+                  <DynamicModuleCheckNote check={dynamicModuleCheck} />
+                </div>
+              )}
               {/* CTP Section */}
               {proposedClientTrafficPolicyYaml ? (
                 <div className="mb-6">
