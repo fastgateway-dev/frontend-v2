@@ -2037,6 +2037,10 @@ export default function RouteDetailPage() {
                                   <code className="text-sm bg-white px-2 py-0.5 rounded border">{wasm.rootID}</code>
                                 </div>
                               )}
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-medium text-gray-700">Fail Open:</span>
+                                <Badge variant={wasm.failOpen ? 'warning' : 'default'}>{wasm.failOpen ? 'Yes' : 'No'}</Badge>
+                              </div>
                               {wasm.code.http && (
                                 <div className="space-y-2">
                                   <span className="text-sm font-medium text-gray-700">HTTP Source:</span>

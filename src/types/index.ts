@@ -1407,6 +1407,8 @@ export interface WasmExtensionConfig {
   rootID?: string;
   code: WasmCodeSource;
   config?: string; // JSON config for wasm module
+  /** Let requests through when the module can't run. Off by default. */
+  failOpen?: boolean;
 }
 
 export interface WasmCodeSource {

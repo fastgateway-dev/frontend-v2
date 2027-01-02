@@ -933,6 +933,7 @@ export default function DomainDetailPage() {
                                       {renderValue('Code Type', ext.wasm.code?.type)}
                                       {ext.wasm.code?.http && renderValue('URL', ext.wasm.code.http.url)}
                                       {ext.wasm.code?.image && renderValue('Image', ext.wasm.code.image.url)}
+                                      {renderValue('Fail Open', ext.wasm.failOpen ?? false)}
                                     </div>
                                   </AccordionContent>
                                 </AccordionItem>
