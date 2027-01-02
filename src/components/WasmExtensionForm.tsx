@@ -290,8 +290,8 @@ export default function WasmExtensionForm({ value, onChange, disabled }: WasmExt
               </label>
             </div>
             <p className="text-xs text-gray-500 mt-1 ml-6">
-              Let requests through if the module fails to load, has an invalid config or crashes. When off, they get a
-              5xx error. Keep it off if the module protects the route.
+              Let requests through if the module fails to load or crashes. When off, they get a 5xx error. Keep it off if
+              the module protects the route.
             </p>
           </div>
         </div>
