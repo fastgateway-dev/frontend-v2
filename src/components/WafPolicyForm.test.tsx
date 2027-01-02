@@ -40,7 +40,7 @@ test('ticking sets Namespace, and unticking leaves no trace', () => {
 
 test('the form says what a crash does', () => {
   render(<Form initial={{ mode: 'block' }} gate={OPEN_GATE} />);
-  expect(screen.getByText(/if the shared VM crashes, all of these routes fail/i)).toBeInTheDocument();
+  expect(screen.getByText(/a crash of the shared VM affects all of these routes/i)).toBeInTheDocument();
 });
 
 test('without Envoy Gateway 1.10 it is off and says why', () => {
@@ -57,6 +57,22 @@ test('without Envoy Gateway 1.10 a saved value can be cleared but not set again'
   fireEvent.click(box);
   expect(latest()).not.toHaveProperty('vmSharingScope');
   expect(box).toBeDisabled();
+});
+
+test('a new WAF fails open', () => {
+  render(<Form gate={OPEN_GATE} />);
+  fireEvent.click(screen.getByLabelText('Enable WAF Protection'));
+  expect(screen.getByRole('radio', { name: /fail open/i })).toBeChecked();
+  expect(latest()?.failStrategy).toBe('FailOpen');
+});
+
+test('a WAF saved before the setting existed shows as fail closed, unchanged until picked', () => {
+  const initial: WafPolicyConfig = { mode: 'block' };
+  render(<Form initial={initial} gate={OPEN_GATE} />);
+  expect(screen.getByRole('radio', { name: /fail closed/i })).toBeChecked();
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('radio', { name: /fail open/i }));
+  expect(latest()).toEqual({ ...initial, failStrategy: 'FailOpen' });
 });
 
 test('a stored Policy counts as not shared', () => {

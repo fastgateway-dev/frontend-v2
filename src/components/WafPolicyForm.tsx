@@ -19,11 +19,17 @@ const PARANOIA_LEVELS = [
   { value: 4, label: 'Level 4', description: 'Maximum protection, highest false positives' },
 ];
 
+const FAIL_STRATEGIES = [
+  { value: 'FailOpen' as const, label: 'Fail open', desc: 'Let requests through without WAF protection' },
+  { value: 'FailClosed' as const, label: 'Fail closed', desc: 'Return a 5xx error for every request' },
+];
+
 const DEFAULT_WAF_CONFIG: WafPolicyConfig = {
   mode: 'block',
   rulesets: ['owasp-crs'],
   anomalyThreshold: 5,
   paranoiaLevel: 1,
+  failStrategy: 'FailOpen',
 };
 
 export default function WafPolicyForm({ value, onChange, disabled, vmSharingGate }: WafPolicyFormProps) {
@@ -32,6 +38,8 @@ export default function WafPolicyForm({ value, onChange, disabled, vmSharingGate
   );
 
   const isEnabled = !!value;
+  // Policies saved before this setting existed fail closed.
+  const failStrategy = value?.failStrategy ?? 'FailClosed';
   const sharesVM = value?.vmSharingScope === 'Namespace';
   const vmSharingControl = gatedControl(vmSharingGate, sharesVM);
 
@@ -214,6 +222,40 @@ export default function WafPolicyForm({ value, onChange, disabled, vmSharingGate
             </p>
           </div>
 
+          {/* Fail strategy */}
+          <fieldset>
+            <legend className="block text-sm font-medium text-gray-700 mb-3">If the WAF can&apos;t run</legend>
+            <div className="grid grid-cols-2 gap-3">
+              {FAIL_STRATEGIES.map(option => (
+                <label
+                  key={option.value}
+                  className={`flex items-start gap-3 p-3 rounded-lg cursor-pointer border ${
+                    failStrategy === option.value
+                      ? 'bg-primary-50 border-primary-300'
+                      : 'bg-gray-50 border-transparent hover:bg-gray-100'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="waf-fail-strategy"
+                    value={option.value}
+                    checked={failStrategy === option.value}
+                    onChange={() => onChange({ ...value, failStrategy: option.value })}
+                    disabled={disabled}
+                    className="mt-0.5 h-4 w-4 border-gray-300 text-primary-600 focus:ring-primary-500"
+                  />
+                  <div>
+                    <span className="text-sm font-medium text-gray-900">{option.label}</span>
+                    <p className="text-xs text-gray-500 mt-0.5">{option.desc}</p>
+                  </div>
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-gray-500 mt-2">
+              Applies when the WAF fails to load, has an invalid custom directive or crashes.
+            </p>
+          </fieldset>
+
           {/* Wasm VM sharing */}
           <div className="space-y-1">
             <label className="flex items-center gap-2 cursor-pointer">
@@ -228,8 +270,8 @@ export default function WafPolicyForm({ value, onChange, disabled, vmSharingGate
             </label>
             <p className="text-xs text-gray-500">
               Uses less memory when many routes have the WAF on. Applies to WAF routes in the same Kubernetes
-              namespace that also turn this on. Each route keeps its own rules, but if the shared VM crashes, all of
-              these routes fail.
+              namespace that also turn this on. Each route keeps its own rules, but a crash of the shared VM affects
+              all of these routes.
             </p>
             <EG110GateNote gate={vmSharingGate} />
           </div>
