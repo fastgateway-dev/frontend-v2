@@ -26,7 +26,7 @@ This repository contains the **frontend** (Next.js web UI). The backend lives in
 
 ## 📦 Prerequisites
 
-- Node.js 20.9 or later (required by Next.js 16)
+- Node.js 24 or later
 - npm
 - A running instance of the open-source [`backend-v2`](https://github.com/fastgateway-dev/backend-v2) API
 
