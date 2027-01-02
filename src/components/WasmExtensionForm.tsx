@@ -273,6 +273,27 @@ export default function WasmExtensionForm({ value, onChange, disabled }: WasmExt
               className="w-full font-mono rounded-md border-gray-300 text-sm"
             />
           </div>
+
+          {/* Fail Open */}
+          <div className="p-3 bg-gray-50 border rounded-md">
+            <div className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                id="wasm-fail-open"
+                checked={value.failOpen || false}
+                onChange={(e) => onChange({ ...value, failOpen: e.target.checked || undefined })}
+                disabled={disabled}
+                className="h-4 w-4 text-primary-600 rounded border-gray-300"
+              />
+              <label htmlFor="wasm-fail-open" className="text-sm text-gray-700">
+                Fail Open
+              </label>
+            </div>
+            <p className="text-xs text-gray-500 mt-1 ml-6">
+              Let requests through if the module fails to load or crashes. When off, they get a 5xx error. Keep it off if
+              the module protects the route.
+            </p>
+          </div>
         </div>
       )}
     </div>
