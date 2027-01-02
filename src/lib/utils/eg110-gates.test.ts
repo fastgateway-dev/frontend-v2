@@ -68,3 +68,10 @@ test('ML-DSA certificates follow their own capability', () => {
   expect(featureGate(caps({ mldsaCertificatesAvailable: false, envoyGatewayVersionKnown: true }), 'mldsaCertificates').note)
     .toBe(EG110_NOTE_NEEDS);
 });
+
+test('dynamic modules need Envoy Gateway 1.8, not 1.10', () => {
+  expect(featureGate(caps({ dynamicModulesAvailable: true, envoyGatewayVersionKnown: true }), 'dynamicModules')).toEqual(OPEN_GATE);
+  expect(featureGate(caps({ dynamicModulesAvailable: false, envoyGatewayVersionKnown: true }), 'dynamicModules').note)
+    .toBe('Needs Envoy Gateway 1.8 or later.');
+  expect(featureGate(caps({ envoyGatewayVersionKnown: false }), 'dynamicModules').note).toBe(EG110_NOTE_UNKNOWN);
+});

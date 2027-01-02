@@ -12,7 +12,7 @@ import {
   Checkbox
 } from '@/components/ui';
 import { domainsApi, routesApi, kubernetesApi, projectNamespacesApi, clientAttachmentsApi, clientsApi } from '@/lib/api';
-import type { Domain, Route, K8sNamespace, K8sService, PathMatch, HeaderValue, RouteConfig, RouteType, SecurityPolicyInput, BackendTrafficPolicyInput, CompressionType, ClientRouteAttachment, AttachmentStatus, Client, RetryConfig, RetryOn, PerRetryPolicy, BackOffPolicy, LoadBalancerType, ConsistentHashType, CircuitBreakerConfig, HealthCheckHTTPProtocol, FaultInjectionConfig, FaultInjectionDelayConfig, FaultInjectionAbortConfig, SecurityMode, RateLimitConfig, ProjectCapabilities, RequestBufferConfig, ResponseOverrideRule, LuaExtensionConfig, WasmExtensionConfig, ExtProcExtensionConfig, EnvoyExtensionPolicyConfig, WafPolicyConfig, BTPTimeoutConfig, RouteMatch } from '@/types';
+import type { Domain, Route, K8sNamespace, K8sService, PathMatch, HeaderValue, RouteConfig, RouteType, SecurityPolicyInput, BackendTrafficPolicyInput, CompressionType, ClientRouteAttachment, AttachmentStatus, Client, RetryConfig, RetryOn, PerRetryPolicy, BackOffPolicy, LoadBalancerType, ConsistentHashType, CircuitBreakerConfig, HealthCheckHTTPProtocol, FaultInjectionConfig, FaultInjectionDelayConfig, FaultInjectionAbortConfig, SecurityMode, RateLimitConfig, ProjectCapabilities, RequestBufferConfig, ResponseOverrideRule, LuaExtensionConfig, WasmExtensionConfig, ExtProcExtensionConfig, DynamicModuleExtensionConfig, DynamicModuleCheck, EnvoyExtensionPolicyConfig, WafPolicyConfig, BTPTimeoutConfig, RouteMatch } from '@/types';
 import { projectsApi } from '@/lib/api';
 import RateLimitForm from '@/components/RateLimitForm';
 import RequestBufferForm from '@/components/RequestBufferForm';
@@ -20,6 +20,9 @@ import ResponseOverrideForm from '@/components/ResponseOverrideForm';
 import LuaExtensionForm from '@/components/LuaExtensionForm';
 import WasmExtensionForm from '@/components/WasmExtensionForm';
 import ExtProcExtensionForm from '@/components/ExtProcExtensionForm';
+import DynamicModuleForm from '@/components/DynamicModuleForm';
+import { DynamicModuleCheckNote } from '@/components/DynamicModuleDetails';
+import { buildExtensionPolicy as buildExtensionPolicyFrom } from '@/lib/utils/extension-policy';
 import WafPolicyForm from '@/components/WafPolicyForm';
 import { useForm } from 'react-hook-form';
 import { featureGate, gatedControl } from '@/lib/utils/eg110-gates';
@@ -312,6 +315,7 @@ export default function EditRoutePage() {
   const hcConnectionReuseControl = gatedControl(hcGate, hcDisableConnectionReuse);
   const corsRegexGate = featureGate(capabilities, 'corsOriginRegex', capabilitiesError);
   const wafVMSharingGate = featureGate(capabilities, 'wasmVMSharing', capabilitiesError);
+  const dynamicModuleGate = featureGate(capabilities, 'dynamicModules', capabilitiesError);
   const corsRegexControl = gatedControl(corsRegexGate, corsRegexText.trim() !== '');
   const corsRegexError = validateOriginRegexes(parseLines(corsRegexText));
   const hcHostnameError = validateHealthCheckHostname(hcGrpcHostname.trim());
@@ -326,6 +330,8 @@ export default function EditRoutePage() {
   const [luaExtension, setLuaExtension] = useState<LuaExtensionConfig | undefined>(undefined);
   const [wasmExtension, setWasmExtension] = useState<WasmExtensionConfig | undefined>(undefined);
   const [extProcExtension, setExtProcExtension] = useState<ExtProcExtensionConfig | undefined>(undefined);
+  const [dynamicModule, setDynamicModule] = useState<DynamicModuleExtensionConfig | undefined>(undefined);
+  const [dynamicModuleCheck, setDynamicModuleCheck] = useState<DynamicModuleCheck | undefined>(undefined);
 
   // WAF Policy state
   const [wafPolicy, setWafPolicy] = useState<WafPolicyConfig | undefined>(undefined);
@@ -895,6 +901,8 @@ export default function EditRoutePage() {
       if (routeData.extensionPolicy?.config?.extProc) {
         setExtProcExtension(routeData.extensionPolicy.config.extProc);
       }
+
+      setDynamicModule(routeData.extensionPolicy?.config?.dynamicModule);
 
       // Pre-fill WAF policy
       const waf = routeData.wafPolicy?.config;
@@ -1570,14 +1578,8 @@ export default function EditRoutePage() {
   };
 
   // Build extension policy
-  const buildExtensionPolicy = (): EnvoyExtensionPolicyConfig | undefined => {
-    if (!luaExtension && !wasmExtension && !extProcExtension) return undefined;
-    return {
-      ...(luaExtension && { lua: luaExtension }),
-      ...(wasmExtension && { wasm: wasmExtension }),
-      ...(extProcExtension && { extProc: extProcExtension }),
-    };
-  };
+  const buildExtensionPolicy = () =>
+    buildExtensionPolicyFrom({ lua: luaExtension, wasm: wasmExtension, extProc: extProcExtension, dynamicModule });
 
   // Load preview YAML
   const loadPreview = async () => {
@@ -1632,6 +1634,7 @@ export default function EditRoutePage() {
       setPreviewProposedHttpRouteFilterYaml(result.proposedHttpRouteFilterYaml || '');
       setPreviewCurrentConfigMapYaml(result.currentConfigMapYaml || '');
       setPreviewProposedConfigMapYaml(result.proposedConfigMapYaml || '');
+      setDynamicModuleCheck(result.dynamicModuleCheck);
     } catch (error: any) {
       console.error('Failed to generate preview:', error);
       setPreviewError(error.response?.data?.error || 'Failed to generate preview');
@@ -1712,6 +1715,8 @@ export default function EditRoutePage() {
     const config = buildRouteConfig(data);
     const securityPolicy = buildSecurityPolicy();
     const backendTrafficPolicy = buildBackendTrafficPolicy();
+    // Extension policy is only for backend routes
+    const extensionPolicy = routeType === 'backend' ? buildExtensionPolicy() : undefined;
     const attachmentChanges = hasAttachmentChanges();
 
     // Detect if route config actually changed
@@ -1760,6 +1765,7 @@ export default function EditRoutePage() {
       JSON.stringify(backendTrafficPolicy) !== JSON.stringify(route.backendTrafficPolicy?.config ? {
         compression: route.backendTrafficPolicy.config.compression,
       } : undefined) ||
+      JSON.stringify(extensionPolicy) !== JSON.stringify(buildExtensionPolicyFrom(route.extensionPolicy?.config)) ||
       JSON.stringify(wafPolicy) !== JSON.stringify(route.wafPolicy?.config)
     );
 
@@ -1782,6 +1788,7 @@ export default function EditRoutePage() {
             config,
             ...(securityPolicy && { securityPolicy }),
             ...(backendTrafficPolicy && { backendTrafficPolicy }),
+            ...(extensionPolicy && { extensionPolicy }),
             wafPolicy,
             changeDescription: changeDescription || undefined,
             aiReview: aiReviewResult || undefined,
@@ -1987,6 +1994,7 @@ export default function EditRoutePage() {
     if (luaExtension) count++;
     if (wasmExtension) count++;
     if (extProcExtension) count++;
+    if (dynamicModule) count++;
     return count;
   };
 
@@ -4721,7 +4729,7 @@ export default function EditRoutePage() {
                   <div className="p-4 bg-primary-50 border border-primary-200 rounded-lg">
                     <h4 className="text-sm font-medium text-primary-800 mb-1">Envoy Extensions</h4>
                     <p className="text-xs text-primary-600">
-                      Add custom Lua scripts, WebAssembly (Wasm) modules, or external processing (ext-proc) services to extend Envoy&apos;s request/response processing.
+                      Add custom Lua scripts, WebAssembly (Wasm) modules, external processing (ext-proc) services, or dynamic modules to extend Envoy&apos;s request/response processing.
                     </p>
                   </div>
 
@@ -4786,6 +4794,26 @@ export default function EditRoutePage() {
                             disabled={isSubmitting}
                           />
                         </div>
+                      </AccordionContent>
+                    </AccordionItem>
+
+                    {/* Dynamic Module Section */}
+                    <AccordionItem value="dynamic-module">
+                      <AccordionTrigger
+                        value="dynamic-module"
+                        badge={dynamicModule && <Badge variant="success">Enabled</Badge>}
+                      >
+                        Dynamic Module
+                      </AccordionTrigger>
+                      <AccordionContent value="dynamic-module">
+                        <DynamicModuleForm
+                          value={dynamicModule}
+                          onChange={setDynamicModule}
+                          gate={dynamicModuleGate}
+                          stoppedSha256={route?.extensionPolicy?.dynamicModuleStopped ? route.extensionPolicy.config.dynamicModule?.sha256 : undefined}
+                          scope="route"
+                          disabled={isSubmitting}
+                        />
                       </AccordionContent>
                     </AccordionItem>
                   </Accordion>
@@ -6102,6 +6130,7 @@ export default function EditRoutePage() {
                     <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">{previewError}</div>
                   ) : (
                     <>
+                      <DynamicModuleCheckNote check={dynamicModuleCheck} />
                       <div>
                         <h3 className="text-sm font-semibold text-gray-700 mb-2">HTTPRoute</h3>
                         <YamlDiffViewer currentYaml={previewCurrentYaml} proposedYaml={previewProposedYaml} mode="update" />

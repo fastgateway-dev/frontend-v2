@@ -56,3 +56,36 @@ test('an HTTP approval from an older backend keeps the HTTPRoute titles and show
   expect(screen.getByTestId('approval-context')).toHaveTextContent('api.example.com');
   expect(screen.getByText('/users')).toBeInTheDocument();
 });
+
+describe('an approval with a dynamic module', () => {
+  const MODULE = { url: 'https://example.com/v2.so', sha256: 'b'.repeat(64) };
+  const show = async (extra: object) => {
+    (approvalsApi.get as jest.Mock).mockResolvedValue({ ...L4_APPROVAL, streamId: undefined, ...extra });
+    (approvalsApi.getDiff as jest.Mock).mockResolvedValue({ action: 'update', currentYaml: 'a', proposedYaml: 'b' });
+    render(<ApprovalReviewPage />);
+    await screen.findByText('HTTPRoute Changes');
+  };
+
+  test('shows the file and its risks', async () => {
+    await show({ configSnapshot: { routeConfig: {}, envoyExtensionPolicy: { dynamicModule: MODULE } } });
+    expect(screen.getByText(MODULE.url)).toBeInTheDocument();
+    expect(screen.getByText(MODULE.sha256)).toBeInTheDocument();
+    expect(screen.getByText(/runs inside Envoy/)).toBeInTheDocument();
+    expect(screen.getByText(/requests pass through without the module/)).toBeInTheDocument();
+    expect(screen.queryByText('Current file')).not.toBeInTheDocument();
+  });
+
+  test('shows the file it replaces', async () => {
+    await show({
+      configSnapshot: { routeConfig: {}, envoyExtensionPolicy: { dynamicModule: MODULE } },
+      previousConfig: { routeConfig: {}, envoyExtensionPolicy: { dynamicModule: { url: 'https://example.com/v1.so', sha256: 'a'.repeat(64) } } },
+    });
+    expect(screen.getByText('Current file')).toBeInTheDocument();
+    expect(screen.getByText('https://example.com/v1.so')).toBeInTheDocument();
+  });
+
+  test('deleting the route shows no module to approve', async () => {
+    await show({ action: 'delete', configSnapshot: { routeConfig: {}, envoyExtensionPolicy: { dynamicModule: MODULE } } });
+    expect(screen.queryByText(MODULE.url)).not.toBeInTheDocument();
+  });
+});

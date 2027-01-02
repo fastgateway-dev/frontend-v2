@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { ArrowLeft, Pencil, Trash2, Rocket, AlertCircle, Clock, CheckCircle, XCircle, Shield, History, GitCompareArrows } from 'lucide-react';
 import { Button, Card, CardContent, Badge, Checkbox, Tabs, TabsList, TabsTrigger, TabsContent, Accordion, AccordionItem, AccordionTrigger, AccordionContent } from '@/components/ui';
 import { domainsApi, routesApi, permissionsApi, clientAttachmentsApi, routeVersionsApi, projectsApi } from '@/lib/api';
+import { DynamicModuleDetails } from '@/components/DynamicModuleDetails';
 import { LogsTab } from '@/components/logs/LogsTab';
 import { MetricsTab } from '@/components/metrics/MetricsTab';
 import type { RouteVersion } from '@/lib/api/route-versions';
@@ -308,6 +309,7 @@ export default function RouteDetailPage() {
     if (route.extensionPolicy?.config?.lua) count++;
     if (route.extensionPolicy?.config?.wasm) count++;
     if (route.extensionPolicy?.config?.extProc) count++;
+    if (route.extensionPolicy?.config?.dynamicModule) count++;
     return count;
   };
 
@@ -378,6 +380,7 @@ export default function RouteDetailPage() {
   const hasLuaExtension = () => route?.extensionPolicy?.config?.lua != null;
   const hasWasmExtension = () => route?.extensionPolicy?.config?.wasm != null;
   const hasExtProcExtension = () => route?.extensionPolicy?.config?.extProc != null;
+  const dynamicModule = route?.extensionPolicy?.config?.dynamicModule;
 
   // Trigger display mapping for retry
   const triggerDisplayMap: Record<string, string> = {
@@ -1936,11 +1939,11 @@ export default function RouteDetailPage() {
                 <div className="p-4 bg-primary-50 border border-primary-200 rounded-lg">
                   <h4 className="text-sm font-medium text-primary-800 mb-1">Envoy Extensions</h4>
                   <p className="text-xs text-primary-600">
-                    Custom Lua scripts, WebAssembly (Wasm) modules, or external processing (ext-proc) services that extend Envoy&apos;s request/response processing.
+                    Custom Lua scripts, WebAssembly (Wasm) modules, external processing (ext-proc) services, or dynamic modules that extend Envoy&apos;s request/response processing.
                   </p>
                 </div>
 
-                <Accordion type="multiple" defaultValue={['lua', 'wasm', 'ext-proc']}>
+                <Accordion type="multiple" defaultValue={['lua', 'wasm', 'ext-proc', 'dynamic-module']}>
                   {/* Lua Extension Section */}
                   <AccordionItem value="lua">
                     <AccordionTrigger
@@ -2132,6 +2135,29 @@ export default function RouteDetailPage() {
                         );
                       })() : (
                         <div className="text-gray-500 italic">No external processing configured</div>
+                      )}
+                    </AccordionContent>
+                  </AccordionItem>
+
+                  {/* Dynamic Module Section */}
+                  <AccordionItem value="dynamic-module">
+                    <AccordionTrigger
+                      value="dynamic-module"
+                      badge={
+                        dynamicModule ? (
+                          <Badge variant="success" className="text-xs">Configured</Badge>
+                        ) : (
+                          <Badge variant="default" className="text-xs">Not configured</Badge>
+                        )
+                      }
+                    >
+                      Dynamic Module
+                    </AccordionTrigger>
+                    <AccordionContent value="dynamic-module">
+                      {dynamicModule ? (
+                        <DynamicModuleDetails module={dynamicModule} stopped={route?.extensionPolicy?.dynamicModuleStopped} />
+                      ) : (
+                        <div className="text-gray-500 italic">No dynamic module configured</div>
                       )}
                     </AccordionContent>
                   </AccordionItem>
