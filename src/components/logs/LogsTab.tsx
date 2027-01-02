@@ -41,7 +41,7 @@ const SETUP_ISSUES: Record<LogsSetupIssue, string> = {
   disabled: 'Access logs are turned off in this domain’s gateway template.',
   text_format: 'This domain’s gateway template writes access logs as text. Choose “JSON (recommended)” there to see them here.',
   opentelemetry_sink: 'This domain’s gateway template sends access logs to OpenTelemetry. Only logs written to the pods’ output can be shown here.',
-  missing_fields: 'The JSON format in this domain’s gateway template doesn’t say which route a request used. Choose “JSON (recommended)” there to see them here.',
+  missing_fields: 'This domain’s gateway template uses a JSON access log format without the fields this tab needs: :authority, response_code and route_name. In the template, choose “JSON (recommended)”, then redeploy its gateways.',
 };
 
 const WEEK = 7 * 24 * 3600 * 1000;

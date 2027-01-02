@@ -8,9 +8,12 @@ import type {
   TelemetryFilePath,
 } from '@/types';
 import {
-  ACCESS_LOG_JSON_DEFAULT,
   AccessLogFormatPreset,
+  accessLogMissingFields,
   defaultAccessLog,
+  isPreviousRecommendedJson,
+  isRecommendedJson,
+  joinFields,
   presetToFormat,
 } from './observability-defaults';
 
@@ -83,6 +86,8 @@ export function AccessLogsCard({ value, onChange, disabled }: Props) {
               />
             </div>
           )}
+
+          <LogsTabNote format={cfg.format} />
 
           {cfg.format.type === 'json' && (
             <JsonBodyEditor
@@ -157,11 +162,34 @@ function formatToPreset(f: TelemetryAccessLogFormat): AccessLogFormatPreset {
   }
   // Only the exact preset counts. A template with an earlier version of it must
   // show as custom, or choosing the current one would change nothing.
+  return isRecommendedJson(f.json ?? {}) ? 'json-recommended' : 'custom-json';
+}
+
+/** Why the Logs tabs of routes and domains can't show requests in this format. */
+function logsTabNote(f: TelemetryAccessLogFormat): string | null {
+  if (f.type === 'text') {
+    return 'The Logs tabs of routes and domains read only JSON. Choose “JSON (recommended)” to see these requests there.';
+  }
+  if (f.type !== 'json') return null;
   const json = f.json ?? {};
-  const same =
-    Object.keys(json).length === Object.keys(ACCESS_LOG_JSON_DEFAULT).length &&
-    Object.entries(ACCESS_LOG_JSON_DEFAULT).every(([k, v]) => json[k] === v);
-  return same ? 'json-recommended' : 'custom-json';
+  const missing = accessLogMissingFields(json);
+  if (missing.length === 0) return null;
+  const cannot = 'so the Logs tabs of routes and domains can’t show these requests.';
+  if (isPreviousRecommendedJson(json)) {
+    return `This is an earlier version of “JSON (recommended)”. It doesn’t have ${joinFields(missing)}, ${cannot} ` +
+      'Choose “JSON (recommended)” to update it, then redeploy the gateways.';
+  }
+  return `This format doesn’t have ${joinFields(missing)}, ${cannot} Add ${missing.length === 1 ? 'it' : 'them'}, or choose “JSON (recommended)”.`;
+}
+
+function LogsTabNote({ format }: { format: TelemetryAccessLogFormat }) {
+  const note = logsTabNote(format);
+  if (!note) return null;
+  return (
+    <p role="note" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+      {note}
+    </p>
+  );
 }
 
 function Field({ label, value, onChange, disabled }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
