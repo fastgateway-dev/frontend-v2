@@ -91,3 +91,48 @@ export function valueToSamplingPreset(v: number): SamplingPreset {
   if (v === 100) return '100';
   return 'custom';
 }
+
+// The "JSON (recommended)" preset before the Logs tab existed. Templates saved
+// with it still have it, and it lacks the fields the Logs tab needs.
+const ACCESS_LOG_JSON_PREVIOUS: Record<string, string> = {
+  start_time: '%START_TIME%',
+  method: '%REQ(:METHOD)%',
+  path: '%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%',
+  protocol: '%PROTOCOL%',
+  status: '%RESPONSE_CODE%',
+  response_flags: '%RESPONSE_FLAGS%',
+  duration: '%DURATION%',
+  upstream_cluster: '%UPSTREAM_CLUSTER%',
+  request_id: '%REQ(X-REQUEST-ID)%',
+  user_agent: '%REQ(USER-AGENT)%',
+};
+
+function sameFields(a: Record<string, string>, b: Record<string, string>): boolean {
+  return Object.keys(a).length === Object.keys(b).length && Object.entries(b).every(([k, v]) => a[k] === v);
+}
+
+export function isRecommendedJson(json: Record<string, string>): boolean {
+  return sameFields(json, ACCESS_LOG_JSON_DEFAULT);
+}
+
+export function isPreviousRecommendedJson(json: Record<string, string>): boolean {
+  return sameFields(json, ACCESS_LOG_JSON_PREVIOUS);
+}
+
+/**
+ * The fields the Logs tabs need that a JSON format lacks, checked the same way
+ * as the backend. An empty format means Envoy Gateway's own, which has them.
+ */
+export function accessLogMissingFields(json: Record<string, string>): string[] {
+  if (Object.keys(json).length === 0) return [];
+  const missing: string[] = [];
+  if (!(json[':authority'] ?? '').toUpperCase().includes(':AUTHORITY')) missing.push(':authority');
+  if (!json.response_code) missing.push('response_code');
+  if (!(json.route_name ?? '').includes('ROUTE_NAME')) missing.push('route_name');
+  return missing;
+}
+
+/** "a", "a and b", "a, b and c". */
+export function joinFields(fields: string[]): string {
+  return fields.length < 2 ? fields.join('') : `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`;
+}

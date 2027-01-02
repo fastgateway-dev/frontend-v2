@@ -154,7 +154,7 @@ test.each([
   [{ setupIssue: 'text_format' as const }, /as text/],
   [{ setupIssue: 'disabled' as const }, /turned off/],
   [{ setupIssue: 'opentelemetry_sink' as const }, /OpenTelemetry/],
-  [{ setupIssue: 'missing_fields' as const }, /which route/],
+  [{ setupIssue: 'missing_fields' as const }, /without the fields this tab needs: :authority, response_code and route_name/],
   [{ nextCursor: 'c' }, /may be older/],
   [{}, /No requests in this time range/],
 ])('an empty list is explained: %o', async (over, text) => {
